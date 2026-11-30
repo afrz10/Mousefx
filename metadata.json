@@ -1,0 +1,6 @@
+{
+  "name": "MOUSEFX",
+  "description": "Advanced Windows desktop mouse customization, hardware compatibility inspection, click telemetry, and diagnostic utility targeting ANT Esports GM333 (VID 30FA / PID 1440).",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
