@@ -1,23 +1,31 @@
 export type ModuleId =
-  | 'dashboard'
-  | 'click-lab'
-  | 'diagnostics'
+  | 'overview'
   | 'rgb-studio'
+  | 'button-studio'
+  | 'dpi-performance'
+  | 'click-lab'
+  | 'device-manager'
   | 'profiles'
-  | 'compatibility'
+  | 'diagnostics'
   | 'settings';
 
 export type TransportSource =
   | 'electron-ipc'
+  | 'node-hid'
   | 'webhid'
   | 'host-usb-bridge'
   | 'standard-os-pointer';
 
+/**
+ * Exact connection states requested for device reporting.
+ * Never fabricates hardware presence.
+ */
 export type DeviceConnectionState =
-  | 'target_connected'      // VID 30FA & PID 1440 explicitly matched via USB/HID
-  | 'vendor_match_detected' // VID 30FA matched with a different PID
-  | 'generic_hid_detected'  // Other real USB/HID mouse enumerated, target 30FA:1440 not found
-  | 'no_hid_enumerated';    // No direct USB/HID device enumerated yet (standard OS cursor only)
+  | 'connected'           // Verified target VID 0x30FA & PID 0x1440 detected
+  | 'disconnected'        // Target GM333 not detected on USB/HID bus
+  | 'unsupported'         // Connected USB/HID mouse(s) found, or same VID with different PID
+  | 'unavailable'         // Device detected but access denied / busy / driver unavailable
+  | 'communication_error'; // Scanner or HID layer threw an error
 
 export interface UsbHidCollectionInfo {
   usagePage: number;
@@ -36,13 +44,26 @@ export interface DetectedHardwareDevice {
   pidHex: string; // e.g. "1440"
   productName: string;
   manufacturer: string;
+  interfaceNumber?: number;
+  usagePage?: number;
+  usage?: number;
+  devicePath?: string;
   transportSource: TransportSource;
   isTargetDevice: boolean;
   isTargetVendor: boolean;
   opened: boolean;
+  accessError?: string;
   collections: UsbHidCollectionInfo[];
   rawInstanceId?: string;
   detectedAt: string;
+}
+
+export interface HidLibraryStatus {
+  available: boolean;
+  library: 'node-hid' | 'none';
+  version: string | null;
+  deviceCount: number;
+  error: string | null;
 }
 
 export type CapabilityStatus =
@@ -55,6 +76,7 @@ export type CapabilityCategory =
   | 'detection'
   | 'input_testing'
   | 'lighting'
+  | 'buttons'
   | 'performance'
   | 'profiles'
   | 'diagnostics'
@@ -80,13 +102,29 @@ export interface DeviceCompatibilitySpec {
   targetVidHex: string;
   targetPidHex: string;
   provisionalIdentification: boolean;
+  connectionType: 'Wired USB';
+  dimensionsMm: string;
+  cableSpec: string;
+  switchSpec: string;
+  buttonCountPublished: number;
+  dpiStagesPublished: number[];
+  pollingRateHzPublished: number;
   usbInterfaceExpectation: string;
   protocolVerificationState: 'unverified_read_only' | 'partially_verified' | 'verified';
   safetyPolicy: string;
+  protocolNotes: string[];
   capabilities: DeviceCapability[];
 }
 
-export type RgbEffectMode = 'static' | 'breathing' | 'rainbow' | 'wave';
+export type RgbEffectMode =
+  | 'static'
+  | 'breathing'
+  | 'rainbow'
+  | 'wave'
+  | 'reverse'
+  | 'breeze';
+
+export type RgbDirection = 'forward' | 'reverse';
 
 export interface RgbConfiguration {
   mode: RgbEffectMode;
@@ -96,26 +134,83 @@ export interface RgbConfiguration {
   b: number;
   brightness: number; // 0 - 100
   speed: number;      // 1 - 10
+  direction: RgbDirection;
+  intensity: number;  // 0 - 100
 }
 
+export interface RgbPreset {
+  id: string;
+  name: string;
+  config: RgbConfiguration;
+  isBuiltIn?: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type ButtonActionType =
+  | 'default'
+  | 'left_click'
+  | 'right_click'
+  | 'middle_click'
+  | 'forward'
+  | 'backward'
+  | 'shortcut'
+  | 'multimedia'
+  | 'disabled';
+
 export interface ButtonMapping {
-  buttonIndex: number;
+  buttonIndex: number; // 1..8
+  keyId:
+    | 'left'
+    | 'right'
+    | 'middle'
+    | 'fire'
+    | 'side_forward'
+    | 'side_back'
+    | 'dpi_cycle'
+    | 'rgb_cycle';
   physicalLabel: string;
-  assignedAction: string;
+  defaultActionLabel: string;
+  actionType: ButtonActionType;
+  customValue?: string; // shortcut string or multimedia action name
+  assignedAction: string; // human-readable label
   isHardwareWriteSupported: boolean;
 }
+
+export interface ButtonProfilePreset {
+  id: string;
+  name: string;
+  description: string;
+  mappings: ButtonMapping[];
+  updatedAt: string;
+}
+
+export interface DpiStageConfig {
+  stage: number; // 1..6
+  dpi: number;   // 200..12800
+  enabled: boolean;
+  colorHex: string;
+}
+
+export type ProfileCategory =
+  | 'Default'
+  | 'Gaming'
+  | 'Productivity'
+  | 'Precision'
+  | 'Custom';
 
 export interface MouseProfile {
   id: string;
   name: string;
+  category: ProfileCategory;
   description: string;
   createdAt: string;
   updatedAt: string;
   targetVidHex: string;
   targetPidHex: string;
-  dpiStages: number[];
+  dpiStages: DpiStageConfig[];
   activeDpiStageIndex: number;
-  pollingRateHz: 125 | 250 | 500 | 1000;
+  publishedPollingRateHz: number; // Read-only reference spec (1000 Hz)
   rgb: RgbConfiguration;
   buttonMappings: ButtonMapping[];
   isBuiltInDefault?: boolean;
@@ -135,9 +230,47 @@ export interface ClickLabSessionMetrics {
   peakVelocityPxPerSec: number;
   estimatedPollingHz: number;
   fastestDoubleClickMs: number | null;
-  potentialDoubleClickFaults: number; // intervals < 45ms
+  slowestClickIntervalMs: number | null;
+  averageClickIntervalMs: number | null;
+  clickIntervalSumMs: number;
+  clickIntervalCount: number;
+  potentialDoubleClickFaults: number; // intervals < threshold
+  sessionDurationMs: number;
   lastButtonEventLabel: string;
   lastEventTimestamp: string | null;
+}
+
+export interface ClickEventRecord {
+  id: string;
+  buttonName: string;
+  buttonCode: number;
+  deltaFromPreviousSameButtonMs: number | null;
+  isBounceFault: boolean;
+  coords: string;
+  timestamp: string;
+}
+
+export type AppEventLevel = 'info' | 'success' | 'warning' | 'error';
+
+export type AppEventCategory =
+  | 'device'
+  | 'hardware'
+  | 'rgb'
+  | 'buttons'
+  | 'dpi'
+  | 'profile'
+  | 'click_lab'
+  | 'diagnostics'
+  | 'settings'
+  | 'storage';
+
+export interface AppLogEntry {
+  id: string;
+  timestamp: string;
+  level: AppEventLevel;
+  category: AppEventCategory;
+  title: string;
+  detail: string;
 }
 
 export interface SecurityAuditCheck {
@@ -152,19 +285,21 @@ export interface DiagnosticReport {
   generatedAt: string;
   applicationName: string;
   applicationVersion: string;
-  runtimeBridge: 'Electron Windows IPC' | 'WebHID + Node Local Host Bridge';
+  runtimeBridge: string;
   hostEnvironment: {
-    userAgent: string;
     platform: string;
+    arch: string;
+    osRelease: string;
+    electronVersion: string;
+    nodeVersion: string;
+    chromeVersion: string;
     language: string;
     screenResolution: string;
     devicePixelRatio: number;
     webHidSupported: boolean;
     electronBridgeDetected: boolean;
-    serverPlatform?: string;
-    serverArch?: string;
-    serverRelease?: string;
   };
+  hidLibraryStatus: HidLibraryStatus;
   targetSpecification: {
     model: string;
     vidHex: string;
@@ -180,42 +315,93 @@ export interface DiagnosticReport {
     osPointerObserved: boolean;
     lastScanTimestamp: string | null;
   };
+  configIntegrity: {
+    ok: boolean;
+    storageLocation: string;
+    profileCount: number;
+    activeProfileName: string;
+    issues: string[];
+  };
   enumeratedDevices: DetectedHardwareDevice[];
   clickLabTelemetry: ClickLabSessionMetrics;
+  recentDeviceEvents: AppLogEntry[];
+  errorLogs: AppLogEntry[];
   securityAudit: SecurityAuditCheck[];
   notes: string[];
 }
 
+export type AccentColorId = 'blue' | 'cyan' | 'emerald' | 'amber' | 'silver';
+
+export type LanguageCode = 'en';
+
 export interface AppSettings {
-  theme: 'dark' | 'light';
+  theme: 'dark';
+  accentColor: AccentColorId;
+  reducedMotion: boolean;
+  language: LanguageCode;
   startupModule: ModuleId;
   autoScanOnLaunch: boolean;
+  autoWatchDevices: boolean;
   launchAtWindowsLogin: boolean;
+  minimizeToTray: boolean;
   startMinimizedToTray: boolean;
   doubleClickFaultThresholdMs: number;
   confirmProfileDeletion: boolean;
   strictHardwareWriteLock: boolean;
 }
 
-export interface MouseFxElectronAPI {
-  isElectron: boolean;
+export interface PersistedAppData {
+  schemaVersion: number;
+  updatedAt?: string;
+  profiles?: MouseProfile[];
+  activeProfileId?: string;
+  rgbPresets?: RgbPreset[];
+  customColors?: string[];
+  buttonPresets?: ButtonProfilePreset[];
+  settings?: Partial<AppSettings>;
+}
+
+export interface HardwareScanResponse {
+  devices: DetectedHardwareDevice[];
   platform: string;
-  scanUsbDevices: () => Promise<{
-    devices: DetectedHardwareDevice[];
-    platform: string;
-    method: string;
-    error?: string;
-  }>;
-  getSystemInfo: () => Promise<{
-    platform: string;
-    release: string;
-    arch: string;
-    nodeVersion: string;
-    electronVersion?: string;
-  }>;
-  loadPersistedData: () => Promise<Record<string, unknown> | null>;
-  savePersistedData: (payload: Record<string, unknown>) => Promise<{ ok: boolean }>;
-  setWindowsStartup: (enabled: boolean) => Promise<{ ok: boolean; enabled: boolean }>;
+  method: string;
+  note: string;
+  hidStatus?: HidLibraryStatus;
+  error?: string;
+}
+
+export interface SystemInfoResponse {
+  platform: string;
+  release: string;
+  arch: string;
+  nodeVersion: string;
+  electronVersion: string;
+  chromeVersion: string;
+  appVersion: string;
+  userDataPath: string;
+  storageFilePath: string;
+  isPackaged: boolean;
+}
+
+export interface MouseFxElectronAPI {
+  isElectron: true;
+  platform: string;
+  scanUsbDevices: () => Promise<HardwareScanResponse>;
+  getHidStatus: () => Promise<HidLibraryStatus>;
+  getSystemInfo: () => Promise<SystemInfoResponse>;
+  loadPersistedData: () => Promise<{ exists: boolean; data: PersistedAppData | null; path: string; error?: string }>;
+  savePersistedData: (payload: Partial<PersistedAppData>) => Promise<{ ok: boolean; error?: string }>;
+  setWindowsStartup: (enabled: boolean) => Promise<{ ok: boolean; enabled: boolean; error?: string }>;
+  setTrayBehavior: (minimizeToTray: boolean) => Promise<{ ok: boolean }>;
+  openExternalUrl: (url: string) => Promise<{ ok: boolean; error?: string }>;
+  onTrayAction: (callback: (action: 'rescan' | 'open-rgb' | 'open-diagnostics') => void) => () => void;
+}
+
+export interface ToastMessage {
+  id: string;
+  level: AppEventLevel;
+  title: string;
+  description?: string;
 }
 
 declare global {

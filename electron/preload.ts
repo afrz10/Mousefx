@@ -1,52 +1,44 @@
-/**
- * MOUSEFX Electron Secure Preload Bridge
- * - Runs with contextIsolation: true, nodeIntegration: false, sandbox: true
- * - Never exposes raw ipcRenderer, Node fs, or child_process to the renderer
- */
+import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
 
-interface IpcRendererLike {
-  invoke: (channel: string, ...args: unknown[]) => Promise<unknown>;
-}
+const ALLOWED_INVOKE_CHANNELS = {
+  SCAN_DEVICES: 'mousefx:scan-devices',
+  HID_STATUS: 'mousefx:hid-status',
+  SYSTEM_INFO: 'mousefx:system-info',
+  LOAD_STORAGE: 'mousefx:load-storage',
+  SAVE_STORAGE: 'mousefx:save-storage',
+  SET_WINDOWS_STARTUP: 'mousefx:set-startup',
+  SET_TRAY_BEHAVIOR: 'mousefx:set-tray-behavior',
+  OPEN_EXTERNAL: 'mousefx:open-external',
+} as const;
 
-interface ContextBridgeLike {
-  exposeInMainWorld: (apiKey: string, api: Record<string, unknown>) => void;
-}
+const TRAY_ACTION_CHANNEL = 'mousefx:tray-action';
 
-// Safely resolve electron APIs when executed inside the Electron preload runtime
-// without requiring hard runtime dependency during standard Vite web builds.
-function initElectronPreload() {
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const electron = require('electron') as {
-      contextBridge: ContextBridgeLike;
-      ipcRenderer: IpcRendererLike;
+type TrayAction = 'rescan' | 'open-rgb' | 'open-diagnostics';
+
+contextBridge.exposeInMainWorld('mousefxIPC', {
+  isElectron: true as const,
+  platform: process.platform,
+  scanUsbDevices: () => ipcRenderer.invoke(ALLOWED_INVOKE_CHANNELS.SCAN_DEVICES),
+  getHidStatus: () => ipcRenderer.invoke(ALLOWED_INVOKE_CHANNELS.HID_STATUS),
+  getSystemInfo: () => ipcRenderer.invoke(ALLOWED_INVOKE_CHANNELS.SYSTEM_INFO),
+  loadPersistedData: () => ipcRenderer.invoke(ALLOWED_INVOKE_CHANNELS.LOAD_STORAGE),
+  savePersistedData: (payload: Record<string, unknown>) =>
+    ipcRenderer.invoke(ALLOWED_INVOKE_CHANNELS.SAVE_STORAGE, payload),
+  setWindowsStartup: (enabled: boolean) =>
+    ipcRenderer.invoke(ALLOWED_INVOKE_CHANNELS.SET_WINDOWS_STARTUP, Boolean(enabled)),
+  setTrayBehavior: (minimizeToTray: boolean) =>
+    ipcRenderer.invoke(ALLOWED_INVOKE_CHANNELS.SET_TRAY_BEHAVIOR, Boolean(minimizeToTray)),
+  openExternalUrl: (url: string) =>
+    ipcRenderer.invoke(ALLOWED_INVOKE_CHANNELS.OPEN_EXTERNAL, String(url)),
+  onTrayAction: (callback: (action: TrayAction) => void) => {
+    const listener = (_event: IpcRendererEvent, action: unknown) => {
+      if (action === 'rescan' || action === 'open-rgb' || action === 'open-diagnostics') {
+        callback(action);
+      }
     };
-
-    const ALLOWED_CHANNELS = {
-      SCAN_DEVICES: 'mousefx:scan-devices',
-      SYSTEM_INFO: 'mousefx:system-info',
-      LOAD_STORAGE: 'mousefx:load-storage',
-      SAVE_STORAGE: 'mousefx:save-storage',
-      SET_WINDOWS_STARTUP: 'mousefx:set-startup',
-    } as const;
-
-    electron.contextBridge.exposeInMainWorld('mousefxIPC', {
-      isElectron: true,
-      platform: 'win32',
-      scanUsbDevices: () =>
-        electron.ipcRenderer.invoke(ALLOWED_CHANNELS.SCAN_DEVICES),
-      getSystemInfo: () =>
-        electron.ipcRenderer.invoke(ALLOWED_CHANNELS.SYSTEM_INFO),
-      loadPersistedData: () =>
-        electron.ipcRenderer.invoke(ALLOWED_CHANNELS.LOAD_STORAGE),
-      savePersistedData: (payload: Record<string, unknown>) =>
-        electron.ipcRenderer.invoke(ALLOWED_CHANNELS.SAVE_STORAGE, payload),
-      setWindowsStartup: (enabled: boolean) =>
-        electron.ipcRenderer.invoke(ALLOWED_CHANNELS.SET_WINDOWS_STARTUP, Boolean(enabled)),
-    });
-  } catch {
-    // Not running inside Electron preload environment
-  }
-}
-
-initElectronPreload();
+    ipcRenderer.on(TRAY_ACTION_CHANNEL, listener);
+    return () => {
+      ipcRenderer.removeListener(TRAY_ACTION_CHANNEL, listener);
+    };
+  },
+});

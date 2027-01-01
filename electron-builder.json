@@ -1,17 +1,54 @@
 {
   "appId": "com.mousefx.desktop",
   "productName": "MOUSEFX",
-  "copyright": "Copyright © 2026 MOUSEFX Project",
+  "copyright": "Copyright © 2026 Afruz — MOUSEFX Project",
+  "npmRebuild": false,
   "directories": {
     "output": "release",
-    "buildResources": "build"
+    "buildResources": "resources"
   },
   "files": [
     "dist/**/*",
-    "electron/**/*",
-    "package.json"
+    "dist-electron/**/*",
+    "resources/icon.png",
+    "resources/icon.ico",
+    "resources/tray.png",
+    "package.json",
+    "!node_modules/@google/**",
+    "!node_modules/express/**",
+    "!node_modules/dotenv/**",
+    "!node_modules/motion/**",
+    "!node_modules/tsx/**",
+    "!node_modules/vite/**",
+    "!node_modules/@vitejs/**",
+    "!node_modules/@tailwindcss/**",
+    "!node_modules/@rolldown/**",
+    "!node_modules/lightningcss*/**",
+    "!node_modules/jiti/**",
+    "!node_modules/enhanced-resolve/**",
+    "!node_modules/node-hid/prebuilds/HID-darwin-*/**",
+    "!node_modules/node-hid/prebuilds/HID-linux-*/**",
+    "!node_modules/node-hid/prebuilds/HID_hidraw-*/**",
+    "!node_modules/node-hid/prebuilds/HID-win32-arm64/**",
+    "!node_modules/node-hid/prebuilds/HID-win32-ia32/**",
+    "!node_modules/node-hid/{hidapi,src}/**",
+    "!node_modules/@fontsource/*/{LICENSE,README.md,*.scss}"
+  ],
+  "extraResources": [
+    {
+      "from": "resources/tray.png",
+      "to": "tray.png"
+    },
+    {
+      "from": "resources/icon.png",
+      "to": "icon.png"
+    }
+  ],
+  "asarUnpack": [
+    "node_modules/node-hid/**/*"
   ],
   "win": {
+    "icon": "resources/icon.ico",
     "target": [
       {
         "target": "nsis",
@@ -26,9 +63,18 @@
   },
   "nsis": {
     "oneClick": false,
+    "perMachine": false,
     "allowToChangeInstallationDirectory": true,
     "createDesktopShortcut": true,
     "createStartMenuShortcut": true,
-    "shortcutName": "MOUSEFX"
+    "shortcutName": "MOUSEFX",
+    "installerIcon": "resources/icon.ico",
+    "uninstallerIcon": "resources/icon.ico",
+    "installerHeaderIcon": "resources/icon.ico",
+    "deleteAppDataOnUninstall": false,
+    "artifactName": "${productName}-Setup-${version}-${arch}.${ext}"
+  },
+  "portable": {
+    "artifactName": "${productName}-Portable-${version}-${arch}.${ext}"
   }
 }

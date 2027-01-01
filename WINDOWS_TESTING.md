@@ -1,39 +1,60 @@
-# MOUSEFX — Windows 10/11 Desktop Testing & Hardware Verification Guide
+# MOUSEFX — Windows 10/11 Testing & Hardware Verification Guide
 
 ## 1. Target Hardware Specification
-- **Product**: MOUSEFX Desktop Mouse Customization & Diagnostic Utility
-- **Initial Target Device**: ANT Esports GM333 Optical Gaming Mouse
+- **Application**: MOUSEFX Desktop Utility (`v1.0.0`)
+- **Developer**: Built by Afruz
+- **Target Device**: ANT Esports GM333 Gaming Mouse (Wired USB)
 - **Provisional Identifiers**: `VID 0x30FA` (`30FA`) / `PID 0x1440` (`1440`)
-- **Controller Family**: Instant Microelectronics USB Gaming Controller Family
-- **Safety Mode**: Strict Read-Only Hardware Safety Lock (`isWriteProtocolVerified = false`). No unverified outbound feature reports are transmitted to the mouse.
+- **Published Specs**: 8 buttons, 6 DPI levels (`1000 / 1600 / 3200 / 6400 / 9600 / 12800 DPI`), 1000 Hz polling rate, Huano switches, 126 × 82 × 42 mm, 1.5 m braided cable.
+- **Safety Posture**: **Read-Only Hardware Safety Lock** (`isWriteProtocolVerified = false`). No unverified HID feature reports, flash writes, or firmware commands are transmitted.
 
-## 2. Modular Architecture
-- `src/services/deviceDetection.ts` — Multi-layer USB/HID enumeration (Electron Windows PnP IPC, Local Node Host Bridge, and WebHID).
-- `src/services/deviceCompatibility.ts` — Modular compatibility registry and capability evaluator for `VID 30FA : PID 1440`.
-- `src/services/hardwareCommunication.ts` — Hardware transport abstraction (`driver-instant-30fa-1440`) enforcing the read-only safety lock until protocol packets are verified.
-- `src/services/diagnosticService.ts` — Diagnostic snapshot generator, security audit checker, and `.JSON` / `.TXT` report exporter.
-- `src/services/configurationStorage.ts` — Dual local storage persistence (`%APPDATA%\MOUSEFX\mousefx-config.json` / `./data/mousefx-config.json` + renderer cache).
-- `electron/main.ts` & `electron/preload.ts` — Hardened Electron main and preload processes (`contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`, `requestedExecutionLevel: asInvoker`).
+## 2. Verification Status Summary
 
-## 3. Running & Testing on Windows 10 / 11
+### Verified Working (Offline)
+- USB VID/PID discovery via Windows `Get-PnpDevice`, native `node-hid` (`v3.5.0` prebuilt `win32-x64` N-API addon), and WebHID.
+- HID interface & usage page inspection (read-only).
+- RGB Studio Visual Preview Mode (Static, Breathing, Rainbow, Wave, Reverse, Breeze, brightness, speed, direction, intensity, custom swatches, preset CRUD).
+- Button Studio blueprint editor (8 published buttons, Left-Click safety guard, presets).
+- DPI & Performance blueprint editor (6 published stages, enable/disable guards, per-stage color, read-only polling rate info).
+- Click Lab input telemetry (Start/Stop test, duration timer, Left/Right/Middle/X1/X2/Scroll counts, intervals, CPS, bounce detection, JSON export).
+- Profiles manager (`Default`, `Gaming`, `Productivity`, `Precision`, `Custom`), CRUD, validated import/export, atomic disk persistence (`%APPDATA%\MOUSEFX\mousefx-config.json`).
+- Diagnostics (OS, Electron, Node.js, `node-hid` status, config integrity, security audit, events/errors logs, TXT/JSON export).
+- Settings (system tray, minimize to tray, optional start with Windows, accent colors, reduced motion, export/import/reset with confirmation dialogs).
 
-### Option A: Local Development & Host PnP Bridge
+### Pending Physical Hardware Verification
+- Confirming exact `VID`/`PID` on a physically connected ANT Esports GM333.
+- Confirming physical HID report descriptor (`MI_00` / `MI_01` usage pages & report IDs).
+- Verifying onboard RGB control packets (currently **Preview Only**).
+- Verifying onboard DPI register writes & polling-rate configurability.
+- Verifying onboard EEPROM button remapping.
+
+### Unsupported / Excluded
+- Automatic game detection (not implemented).
+- Firmware flashing / VID-PID header modification (permanently excluded).
+- Background keystroke logging / kernel hooks (permanently excluded).
+
+## 3. Running & Packaging on Windows 10 / 11
+
 ```bash
 npm install
-npm run dev
+npm run lint
+npm run build:all
+npm run electron:start
 ```
-This launches the Vite + Node host bridge on `http://localhost:3000`. On Windows 10/11, `/api/hardware/scan` executes a non-elevated `Get-PnpDevice -PresentOnly -Class 'Mouse','HIDClass'` query to detect `VID_30FA&PID_1440` and all connected USB mice. You can also click **Inspect USB HID Device** to inspect HID report collections via WebHID.
 
-### Option B: Electron Desktop Window on Windows 10 / 11
-1. Install Electron dev dependencies on your Windows workstation:
-   ```bash
-   npm install --save-dev electron electron-builder
-   ```
-2. Build the frontend and launch the Electron shell:
-   ```bash
-   npm run build
-   npx electron ./electron/main.ts
-   ```
-3. Verify in **Diagnostics**:
-   - Confirm `Target Matched: YES` when the ANT Esports GM333 (`VID 30FA / PID 1440`) is plugged in.
-   - Export the `.JSON` and `.TXT` diagnostic reports for hardware protocol verification.
+To build Windows installer (`.exe`) and Portable executable:
+```bash
+npm run dist:win
+```
+
+Outputs are placed in `release/`:
+- `MOUSEFX-Setup-1.0.0-x64.exe` (Windows installer with desktop & Start Menu shortcuts)
+- `MOUSEFX-Portable-1.0.0-x64.exe` (Portable executable)
+- `win-unpacked/` (Unpacked application directory)
+
+## 4. Physical GM333 Verification Checklist on Windows
+1. Plug in the ANT Esports GM333 directly to a motherboard USB port.
+2. Launch `MOUSEFX` and open **Device Manager**.
+3. Confirm whether **Connected** appears with `VID 0x30FA / PID 0x1440` (or note the actual detected VID/PID if different).
+4. Open **Diagnostics** and export both `.TXT` and `.JSON` reports to capture OS interface paths, `node-hid` count, and usage pages for protocol verification.
+5. Open **Click Lab**, click **Start Test**, verify M1, M2, M3, X1 (Back), X2 (Forward), and scroll wheel ticks register accurately without bounce faults.

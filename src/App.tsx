@@ -1,437 +1,334 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import {
   Activity,
   Cpu,
   FileSearch,
+  Gauge,
   Layers,
   LayoutDashboard,
+  Menu,
+  MousePointerClick,
   Palette,
   RefreshCw,
-  Sliders,
+  Settings,
+  X,
 } from 'lucide-react';
-import {
-  AppSettings,
-  ClickLabSessionMetrics,
-  DetectedHardwareDevice,
-  DeviceConnectionState,
-  ModuleId,
-  MouseProfile,
-  RgbConfiguration,
-} from './types/mousefx';
-import {
-  INITIAL_CLICK_LAB_METRICS,
-  loadActiveProfileId,
-  loadProfiles,
-  loadSettings,
-  resetAllStorageToDefaults,
-  saveActiveProfileId,
-  saveProfiles,
-  saveSettings,
-} from './services/configurationStorage';
-import {
-  TARGET_PID_HEX,
-  TARGET_VID_HEX,
-} from './services/deviceCompatibility';
-import {
-  requestWebHidMouseAuthorization,
-  scanConnectedHardware,
-} from './services/deviceDetection';
-import { DashboardModule } from './components/DashboardModule';
-import { ClickLabModule } from './components/ClickLabModule';
-import { DiagnosticsModule } from './components/DiagnosticsModule';
-import { RgbStudioModule } from './components/RgbStudioModule';
-import { ProfilesModule } from './components/ProfilesModule';
-import { CompatibilityModule } from './components/CompatibilityModule';
-import { SettingsModule } from './components/SettingsModule';
+import type { ModuleId } from './types/mousefx';
+import { APP_NAME, APP_VERSION, TARGET_PID_HEX, TARGET_VID_HEX } from './services/device/DeviceProtocol';
+import { getStrings } from './utils/i18n';
+import { useToast } from './hooks/useToast';
+import { useMouseFxStore } from './hooks/useMouseFxStore';
+import { ConnectionBadge } from './components/ui/ConnectionBadge';
+import { ToastContainer } from './components/ui/ToastContainer';
+import { OverviewPage } from './pages/OverviewPage';
+import { RgbStudioPage } from './pages/RgbStudioPage';
+import { ButtonStudioPage } from './pages/ButtonStudioPage';
+import { DpiPerformancePage } from './pages/DpiPerformancePage';
+import { ClickLabPage } from './pages/ClickLabPage';
+import { DeviceManagerPage } from './pages/DeviceManagerPage';
+import { ProfilesPage } from './pages/ProfilesPage';
+import { DiagnosticsPage } from './pages/DiagnosticsPage';
+import { SettingsPage } from './pages/SettingsPage';
 
-interface NavModuleDefinition {
+interface NavItem {
   id: ModuleId;
   label: string;
-  shortLabel: string;
+  subtitle: string;
   icon: React.ComponentType<{ className?: string }>;
 }
 
-const MODULES: NavModuleDefinition[] = [
-  { id: 'dashboard', label: 'Dashboard', shortLabel: 'Dashboard', icon: LayoutDashboard },
-  { id: 'click-lab', label: 'Click Lab', shortLabel: 'Click Lab', icon: Activity },
-  { id: 'diagnostics', label: 'Diagnostics', shortLabel: 'Diagnostics', icon: FileSearch },
-  { id: 'rgb-studio', label: 'RGB Studio', shortLabel: 'RGB Studio', icon: Palette },
-  { id: 'profiles', label: 'Profiles', shortLabel: 'Profiles', icon: Layers },
-  { id: 'compatibility', label: 'Compatibility', shortLabel: 'Compatibility', icon: Cpu },
-  { id: 'settings', label: 'Settings', shortLabel: 'Settings', icon: Sliders },
-];
-
 export default function App() {
-  const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
-  const [profiles, setProfiles] = useState<MouseProfile[]>(() => loadProfiles());
-  const [activeProfileId, setActiveProfileId] = useState<string>(() =>
-    loadActiveProfileId(loadProfiles())
+  const { toasts, pushToast, dismissToast } = useToast();
+  const store = useMouseFxStore(pushToast);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+
+  const strings = getStrings(store.settings.language);
+
+  const navItems: NavItem[] = [
+    { id: 'overview', label: strings.nav.overview, subtitle: 'Device summary & quick status', icon: LayoutDashboard },
+    { id: 'rgb-studio', label: strings.nav.rgbStudio, subtitle: 'Lighting effects & visual preview', icon: Palette },
+    { id: 'button-studio', label: strings.nav.buttonStudio, subtitle: '8-button GM333 mapping blueprint', icon: MousePointerClick },
+    { id: 'dpi-performance', label: strings.nav.dpiPerformance, subtitle: '6 DPI stages & polling info', icon: Gauge },
+    { id: 'click-lab', label: strings.nav.clickLab, subtitle: 'Switch, scroll & debounce testing', icon: Activity },
+    { id: 'device-manager', label: strings.nav.deviceManager, subtitle: 'USB/HID discovery & compatibility', icon: Cpu },
+    { id: 'profiles', label: strings.nav.profiles, subtitle: 'Local profile presets & backups', icon: Layers },
+    { id: 'diagnostics', label: strings.nav.diagnostics, subtitle: 'System telemetry, logs & reports', icon: FileSearch },
+    { id: 'settings', label: strings.nav.settings, subtitle: 'App behavior, appearance & data', icon: Settings },
+  ];
+
+  const currentNav = navItems.find((n) => n.id === store.activeModule) || navItems[0];
+
+  const navigate = (id: ModuleId) => {
+    store.setActiveModule(id);
+    setMobileNavOpen(false);
+  };
+
+  const renderSidebarContent = () => (
+    <>
+      {/* Brand Header */}
+      <div className="h-14 px-4 flex items-center justify-between border-b border-white/[0.06] shrink-0">
+        <div className="flex items-center gap-2.5">
+          <div className="w-7 h-7 rounded-lg bg-[#161922] border border-white/10 flex items-center justify-center shrink-0">
+            <svg viewBox="0 0 24 24" className="w-4 h-4" aria-hidden="true">
+              <rect x="6" y="3" width="12" height="18" rx="6" fill="none" stroke="#f4f4f5" strokeWidth="1.8" />
+              <line x1="12" y1="6.5" x2="12" y2="10.5" stroke="var(--accent)" strokeWidth="2.2" strokeLinecap="round" />
+            </svg>
+          </div>
+          <div className="leading-tight">
+            <div className="text-[13.5px] font-semibold tracking-tight text-zinc-100">
+              {APP_NAME}
+            </div>
+            <div className="text-[10.5px] text-zinc-500">v{APP_VERSION}</div>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          aria-label="Close navigation"
+          onClick={() => setMobileNavOpen(false)}
+          className="lg:hidden p-1 text-zinc-400 hover:text-zinc-100 cursor-pointer"
+        >
+          <X className="w-4 h-4" />
+        </button>
+      </div>
+
+      {/* Navigation Links */}
+      <nav aria-label="Main navigation" className="flex-1 overflow-y-auto px-3 py-3 space-y-0.5">
+        {navItems.map((item) => {
+          const Icon = item.icon;
+          const active = store.activeModule === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => navigate(item.id)}
+              aria-current={active ? 'page' : undefined}
+              className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-[12.5px] transition-colors cursor-pointer ${
+                active
+                  ? 'bg-[var(--accent-soft)] text-zinc-100 font-medium border border-[var(--accent-border)]'
+                  : 'text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.04] border border-transparent'
+              }`}
+            >
+              <Icon
+                className={`w-4 h-4 shrink-0 ${
+                  active ? 'text-[var(--accent-text)]' : 'text-zinc-500'
+                }`}
+              />
+              <span className="truncate">{item.label}</span>
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* Always-visible connected mouse status */}
+      <div className="p-3 border-t border-white/[0.06] shrink-0">
+        <button
+          type="button"
+          onClick={() => navigate('device-manager')}
+          className="w-full p-3 rounded-xl bg-[#13151b] border border-white/[0.06] hover:border-white/15 transition-colors text-left space-y-2 cursor-pointer"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-medium text-zinc-200 truncate">
+              ANT Esports GM333
+            </span>
+          </div>
+          <div className="flex items-center justify-between gap-2">
+            <ConnectionBadge state={store.connectionState} compact />
+            <span className="text-[10.5px] font-mono text-zinc-500">
+              {TARGET_VID_HEX}:{TARGET_PID_HEX}
+            </span>
+          </div>
+        </button>
+      </div>
+    </>
   );
-  const [activeModule, setActiveModule] = useState<ModuleId>(() => settings.startupModule);
-
-  // Device detection state
-  const [devices, setDevices] = useState<DetectedHardwareDevice[]>([]);
-  const [connectionState, setConnectionState] =
-    useState<DeviceConnectionState>('no_hid_enumerated');
-  const [targetDevice, setTargetDevice] = useState<DetectedHardwareDevice | null>(null);
-  const [lastScanTimestamp, setLastScanTimestamp] = useState<string | null>(null);
-  const [scanNotes, setScanNotes] = useState<string[]>([]);
-  const [webHidSupported, setWebHidSupported] = useState<boolean>(false);
-  const [electronIpcAvailable, setElectronIpcAvailable] = useState<boolean>(false);
-  const [isScanning, setIsScanning] = useState<boolean>(false);
-  const [statusBannerMessage, setStatusBannerMessage] = useState<string | null>(null);
-
-  // Real pointer observation & Click Lab session telemetry
-  const [osPointerObserved, setOsPointerObserved] = useState<boolean>(false);
-  const [clickLabMetrics, setClickLabMetrics] = useState<ClickLabSessionMetrics>(
-    INITIAL_CLICK_LAB_METRICS
-  );
-
-  // Sync Dark / Light theme class on <html>
-  useEffect(() => {
-    const root = document.documentElement;
-    if (settings.theme === 'dark') {
-      root.classList.add('dark');
-    } else {
-      root.classList.remove('dark');
-    }
-  }, [settings.theme]);
-
-  // Observe real pointer input once the user actually moves or clicks their mouse
-  useEffect(() => {
-    const markPointerActive = () => {
-      setOsPointerObserved(true);
-    };
-    window.addEventListener('pointermove', markPointerActive, { once: true, passive: true });
-    window.addEventListener('pointerdown', markPointerActive, { once: true, passive: true });
-    return () => {
-      window.removeEventListener('pointermove', markPointerActive);
-      window.removeEventListener('pointerdown', markPointerActive);
-    };
-  }, []);
-
-  const performHardwareScan = useCallback(async () => {
-    setIsScanning(true);
-    try {
-      const result = await scanConnectedHardware();
-      setDevices(result.devices);
-      setConnectionState(result.connectionState);
-      setTargetDevice(result.targetDevice);
-      setLastScanTimestamp(result.scanTimestamp);
-      setScanNotes(result.scanNotes);
-      setWebHidSupported(result.webHidSupported);
-      setElectronIpcAvailable(result.electronIpcAvailable);
-
-      if (result.targetDevice) {
-        setStatusBannerMessage(
-          `Target ANT Esports GM333 matched on bus (VID ${result.targetDevice.vidHex} / PID ${result.targetDevice.pidHex}). Operating in safe read-only & preview mode.`
-        );
-      } else if (result.devices.length > 0) {
-        setStatusBannerMessage(
-          `Enumerated ${result.devices.length} USB/HID device(s). Target VID ${TARGET_VID_HEX} / PID ${TARGET_PID_HEX} was not found among enumerated descriptors.`
-        );
-      } else {
-        setStatusBannerMessage(
-          `Bus scan complete: 0 direct USB/HID descriptors returned. Standard OS pointer stream is active for Click Lab testing.`
-        );
-      }
-    } finally {
-      setIsScanning(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    if (settings.autoScanOnLaunch) {
-      performHardwareScan();
-    }
-  }, []);
-
-  const handleAuthorizeWebHid = async () => {
-    const auth = await requestWebHidMouseAuthorization(false);
-    setDevices(auth.scanResult.devices);
-    setConnectionState(auth.scanResult.connectionState);
-    setTargetDevice(auth.scanResult.targetDevice);
-    setLastScanTimestamp(auth.scanResult.scanTimestamp);
-    setScanNotes(auth.scanResult.scanNotes);
-    setStatusBannerMessage(auth.message);
-  };
-
-  const activeProfile =
-    profiles.find((p) => p.id === activeProfileId) || profiles[0];
-
-  const handleUpdateProfiles = (nextProfiles: MouseProfile[], nextActiveId?: string) => {
-    setProfiles(nextProfiles);
-    saveProfiles(nextProfiles);
-    if (nextActiveId) {
-      setActiveProfileId(nextActiveId);
-      saveActiveProfileId(nextActiveId);
-    }
-  };
-
-  const handleSelectActiveProfile = (id: string) => {
-    setActiveProfileId(id);
-    saveActiveProfileId(id);
-  };
-
-  const handleSaveRgbToActiveProfile = (nextRgb: RgbConfiguration) => {
-    const updated = profiles.map((p) =>
-      p.id === activeProfile.id
-        ? { ...p, rgb: { ...nextRgb }, updatedAt: new Date().toISOString() }
-        : p
-    );
-    setProfiles(updated);
-    saveProfiles(updated);
-  };
-
-  const handleUpdateSettings = (nextSettings: AppSettings) => {
-    setSettings(nextSettings);
-    saveSettings(nextSettings);
-  };
-
-  const handleFactoryResetAll = () => {
-    const resetState = resetAllStorageToDefaults();
-    setProfiles(resetState.profiles);
-    setActiveProfileId(resetState.activeProfileId);
-    setSettings(resetState.settings);
-    setClickLabMetrics(INITIAL_CLICK_LAB_METRICS);
-  };
 
   return (
-    <div className="min-h-screen flex flex-col bg-neutral-100 dark:bg-[#0D0F14] text-neutral-900 dark:text-neutral-100 transition-colors">
-      {/* Top Bar Contract: 3 Zones separated by gap-8 */}
-      <header className="flex items-center justify-between gap-8 px-6 py-3.5 bg-white dark:bg-[#11141C] border-b border-neutral-200 dark:border-[#232834]">
-        {/* Zone 1: Single text element wordmark */}
-        <a
-          href="#dashboard"
-          onClick={(e) => {
-            e.preventDefault();
-            setActiveModule('dashboard');
-          }}
-          className="text-base font-bold tracking-tight text-neutral-900 dark:text-neutral-100 whitespace-nowrap shrink-0"
-        >
-          MOUSEFX
-        </a>
+    <div className="h-screen w-screen flex bg-[#090a0d] text-zinc-100 overflow-hidden">
+      {/* Desktop Sidebar */}
+      <aside className="hidden lg:flex w-[232px] shrink-0 flex-col bg-[#0d0e12] border-r border-white/[0.06]">
+        {renderSidebarContent()}
+      </aside>
 
-        {/* Zone 2: 5 concise single-line text navigation links */}
-        <nav
-          aria-label="Primary Top Navigation"
-          className="hidden md:flex items-center gap-6 text-xs font-medium text-neutral-600 dark:text-neutral-400"
-        >
-          <button
-            type="button"
-            onClick={() => setActiveModule('dashboard')}
-            className={`hover:text-neutral-900 dark:hover:text-neutral-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              activeModule === 'dashboard'
-                ? 'text-neutral-900 dark:text-neutral-100 underline underline-offset-4'
-                : ''
-            }`}
-          >
-            Dashboard
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveModule('click-lab')}
-            className={`hover:text-neutral-900 dark:hover:text-neutral-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              activeModule === 'click-lab'
-                ? 'text-neutral-900 dark:text-neutral-100 underline underline-offset-4'
-                : ''
-            }`}
-          >
-            Click Lab
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveModule('rgb-studio')}
-            className={`hover:text-neutral-900 dark:hover:text-neutral-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              activeModule === 'rgb-studio'
-                ? 'text-neutral-900 dark:text-neutral-100 underline underline-offset-4'
-                : ''
-            }`}
-          >
-            RGB Studio
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveModule('profiles')}
-            className={`hover:text-neutral-900 dark:hover:text-neutral-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              activeModule === 'profiles'
-                ? 'text-neutral-900 dark:text-neutral-100 underline underline-offset-4'
-                : ''
-            }`}
-          >
-            Profiles
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveModule('diagnostics')}
-            className={`hover:text-neutral-900 dark:hover:text-neutral-100 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              activeModule === 'diagnostics'
-                ? 'text-neutral-900 dark:text-neutral-100 underline underline-offset-4'
-                : ''
-            }`}
-          >
-            Diagnostics
-          </button>
-        </nav>
-
-        {/* Zone 3: 1 primary action */}
-        <div className="flex items-center gap-3 shrink-0">
-          <button
-            type="button"
-            onClick={performHardwareScan}
-            disabled={isScanning}
-            className="inline-flex items-center gap-2 px-3.5 py-1.5 text-xs font-semibold text-white bg-sky-600 hover:bg-sky-500 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${isScanning ? 'animate-spin' : ''}`} />
-            <span>{isScanning ? 'Scanning...' : 'Scan Hardware'}</span>
-          </button>
+      {/* Responsive Narrow Drawer Sidebar */}
+      {mobileNavOpen && (
+        <div className="fixed inset-0 z-40 lg:hidden flex">
+          <div
+            className="fixed inset-0 bg-black/60 backdrop-blur-xs"
+            onClick={() => setMobileNavOpen(false)}
+          />
+          <aside className="relative z-10 w-[250px] max-w-[80vw] flex flex-col bg-[#0d0e12] border-r border-white/10 h-full">
+            {renderSidebarContent()}
+          </aside>
         </div>
-      </header>
+      )}
 
-      {/* Desktop Utility Body: Compact Sidebar + Main Module Viewport */}
-      <div className="flex-1 flex flex-col md:flex-row">
-        {/* Compact Sidebar (236px on Desktop) */}
-        <aside className="w-full md:w-[236px] shrink-0 bg-white dark:bg-[#11141C] border-b md:border-b-0 md:border-r border-neutral-200 dark:border-[#232834] flex flex-col justify-between p-3">
-          <div className="space-y-1">
-            <div className="px-3 py-2 text-[11px] font-medium text-neutral-400 dark:text-neutral-500">
-              Utility Modules
-            </div>
-
-            <nav aria-label="Module Sidebar Navigation" className="space-y-1">
-              {MODULES.map((mod) => {
-                const Icon = mod.icon;
-                const isSelected = activeModule === mod.id;
-                return (
-                  <button
-                    key={mod.id}
-                    type="button"
-                    onClick={() => setActiveModule(mod.id)}
-                    className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                      isSelected
-                        ? 'bg-sky-500/10 text-sky-600 dark:text-sky-400 font-semibold'
-                        : 'text-neutral-600 dark:text-neutral-400 hover:bg-neutral-100 dark:hover:bg-[#181C26] hover:text-neutral-900 dark:hover:text-neutral-200'
-                    }`}
-                  >
-                    <span className="flex items-center gap-2.5">
-                      <Icon className="w-4 h-4 shrink-0" />
-                      <span>{mod.label}</span>
-                    </span>
-                    {mod.id === 'rgb-studio' && (
-                      <span className="text-[10px] font-mono text-neutral-400">SIM</span>
-                    )}
-                  </button>
-                );
-              })}
-            </nav>
-          </div>
-
-          {/* Sidebar Hardware Target Summary Footer */}
-          <div className="hidden md:block mt-6 pt-4 border-t border-neutral-200 dark:border-[#232834] px-3 py-2 text-xs space-y-2">
-            <div>
-              <div className="text-[11px] text-neutral-500 dark:text-neutral-400">
-                Target Specification
-              </div>
-              <div className="font-semibold text-neutral-900 dark:text-neutral-100 mt-0.5">
-                ANT Esports GM333
-              </div>
-              <div className="font-mono tabular-nums text-[11px] text-neutral-500 dark:text-neutral-400">
-                VID {TARGET_VID_HEX} · PID {TARGET_PID_HEX}
-              </div>
-            </div>
-
-            <div className="pt-2 border-t border-neutral-100 dark:border-[#1E232E]">
-              <div className="text-[11px] text-neutral-500 dark:text-neutral-400">
-                Active Profile
-              </div>
-              <div className="font-medium text-neutral-800 dark:text-neutral-200 truncate mt-0.5">
-                {activeProfile.name}
-              </div>
+      {/* Main Content Area */}
+      <div className="flex-1 flex flex-col min-w-0 h-full">
+        {/* Compact Glass Header */}
+        <header className="h-14 mfx-glass-bar px-4 lg:px-6 flex items-center justify-between gap-4 shrink-0 z-20">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              aria-label="Open navigation menu"
+              onClick={() => setMobileNavOpen(true)}
+              className="lg:hidden p-1.5 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.05] cursor-pointer"
+            >
+              <Menu className="w-4 h-4" />
+            </button>
+            <div className="min-w-0">
+              <h1 className="text-[14.5px] font-semibold text-zinc-100 truncate leading-tight">
+                {currentNav.label}
+              </h1>
+              <p className="text-[11px] text-zinc-500 truncate leading-tight">
+                {currentNav.subtitle}
+              </p>
             </div>
           </div>
-        </aside>
 
-        {/* Main Content Viewport */}
-        <main className="flex-1 p-5 lg:p-7 max-w-[1260px] w-full mx-auto">
-          {activeModule === 'dashboard' && (
-            <DashboardModule
-              connectionState={connectionState}
-              devices={devices}
-              targetDevice={targetDevice}
-              osPointerObserved={osPointerObserved}
-              lastScanTimestamp={lastScanTimestamp}
-              isScanning={isScanning}
-              activeProfile={activeProfile}
-              clickLabMetrics={clickLabMetrics}
-              webHidSupported={webHidSupported}
-              electronIpcAvailable={electronIpcAvailable}
-              statusBannerMessage={statusBannerMessage}
-              onScanHardware={performHardwareScan}
-              onAuthorizeWebHid={handleAuthorizeWebHid}
-              onNavigate={setActiveModule}
-            />
-          )}
+          <div className="flex items-center gap-3 shrink-0">
+            <div className="hidden sm:block">
+              <ConnectionBadge state={store.connectionState} />
+            </div>
+            <button
+              type="button"
+              onClick={() => store.scanDevices(false)}
+              disabled={store.isScanning}
+              className="mfx-btn mfx-btn-secondary py-1.5"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${store.isScanning ? 'animate-spin' : ''}`} />
+              <span className="hidden sm:inline">
+                {store.isScanning ? strings.actions.scanning : strings.actions.scan}
+              </span>
+            </button>
+          </div>
+        </header>
 
-          {activeModule === 'click-lab' && (
-            <ClickLabModule
-              metrics={clickLabMetrics}
-              faultThresholdMs={settings.doubleClickFaultThresholdMs}
-              onUpdateMetrics={setClickLabMetrics}
-              onResetMetrics={() => setClickLabMetrics(INITIAL_CLICK_LAB_METRICS)}
-              onPointerActivityObserved={() => setOsPointerObserved(true)}
-            />
-          )}
+        {/* Scrollable Active Module View */}
+        <main className="flex-1 overflow-y-auto px-4 py-5 lg:px-6 lg:py-6">
+          <div className="max-w-[1280px] mx-auto w-full">
+            {store.activeModule === 'overview' && (
+                  <OverviewPage
+                    connectionState={store.connectionState}
+                    devices={store.devices}
+                    targetDevice={store.targetDevice}
+                    profiles={store.profiles}
+                    activeProfile={store.activeProfile}
+                    isScanning={store.isScanning}
+                    lastScanTimestamp={store.lastScanTimestamp}
+                    eventLogs={store.eventLogs}
+                    onScanDevices={() => store.scanDevices(false)}
+                    onSelectProfile={store.selectActiveProfile}
+                    onNavigate={navigate}
+                  />
+                )}
 
-          {activeModule === 'diagnostics' && (
-            <DiagnosticsModule
-              connectionState={connectionState}
-              devices={devices}
-              osPointerObserved={osPointerObserved}
-              lastScanTimestamp={lastScanTimestamp}
-              clickLabTelemetry={clickLabMetrics}
-              scanNotes={scanNotes}
-              isScanning={isScanning}
-              onRescanHardware={performHardwareScan}
-              onAuthorizeWebHid={handleAuthorizeWebHid}
-              webHidSupported={webHidSupported}
-            />
-          )}
+                {store.activeModule === 'rgb-studio' && (
+                  <RgbStudioPage
+                    activeProfile={store.activeProfile}
+                    targetDevice={store.targetDevice}
+                    rgbPresets={store.rgbPresets}
+                    customColors={store.customColors}
+                    reducedMotion={store.settings.reducedMotion}
+                    onSaveRgbToProfile={store.updateActiveProfileRgb}
+                    onUpdatePresets={store.updateRgbPresets}
+                    onUpdateCustomColors={store.updateCustomColors}
+                    onToast={pushToast}
+                  />
+                )}
 
-          {activeModule === 'rgb-studio' && (
-            <RgbStudioModule
-              activeProfile={activeProfile}
-              targetDevice={targetDevice}
-              onSaveRgbToProfile={handleSaveRgbToActiveProfile}
-            />
-          )}
+                {store.activeModule === 'button-studio' && (
+                  <ButtonStudioPage
+                    activeProfile={store.activeProfile}
+                    buttonPresets={store.buttonPresets}
+                    onSaveButtonsToProfile={store.updateActiveProfileButtons}
+                    onUpdateButtonPresets={store.updateButtonPresets}
+                    onToast={pushToast}
+                  />
+                )}
 
-          {activeModule === 'profiles' && (
-            <ProfilesModule
-              profiles={profiles}
-              activeProfileId={activeProfile.id}
-              targetDevice={targetDevice}
-              confirmDeletion={settings.confirmProfileDeletion}
-              onSelectActiveProfile={handleSelectActiveProfile}
-              onUpdateProfiles={handleUpdateProfiles}
-            />
-          )}
+                {store.activeModule === 'dpi-performance' && (
+                  <DpiPerformancePage
+                    activeProfile={store.activeProfile}
+                    clickLabMetrics={store.clickLabMetrics}
+                    onSaveDpiToProfile={store.updateActiveProfileDpi}
+                    onToast={pushToast}
+                  />
+                )}
 
-          {activeModule === 'compatibility' && (
-            <CompatibilityModule
-              devices={devices}
-              targetDevice={targetDevice}
-            />
-          )}
+                {store.activeModule === 'click-lab' && (
+                  <ClickLabPage
+                    metrics={store.clickLabMetrics}
+                    faultThresholdMs={store.settings.doubleClickFaultThresholdMs}
+                    onUpdateMetrics={store.setClickLabMetrics}
+                    onPointerObserved={() => store.setOsPointerObserved(true)}
+                    onToast={pushToast}
+                  />
+                )}
 
-          {activeModule === 'settings' && (
-            <SettingsModule
-              settings={settings}
-              profiles={profiles}
-              onUpdateSettings={handleUpdateSettings}
-              onFactoryResetAll={handleFactoryResetAll}
-            />
-          )}
+                {store.activeModule === 'device-manager' && (
+                  <DeviceManagerPage
+                    connectionState={store.connectionState}
+                    devices={store.devices}
+                    targetDevice={store.targetDevice}
+                    hidStatus={store.hidStatus}
+                    lastScanTimestamp={store.lastScanTimestamp}
+                    scanNotes={store.scanNotes}
+                    isScanning={store.isScanning}
+                    onScanDevices={() => store.scanDevices(false)}
+                    onAuthorizeWebHid={store.authorizeWebHid}
+                    onToast={pushToast}
+                  />
+                )}
+
+                {store.activeModule === 'profiles' && (
+                  <ProfilesPage
+                    profiles={store.profiles}
+                    activeProfileId={store.activeProfileId}
+                    targetDevice={store.targetDevice}
+                    confirmDeletion={store.settings.confirmProfileDeletion}
+                    onSelectActiveProfile={store.selectActiveProfile}
+                    onUpdateProfiles={store.updateProfiles}
+                    onToast={pushToast}
+                  />
+                )}
+
+                {store.activeModule === 'diagnostics' && (
+                  <DiagnosticsPage
+                    connectionState={store.connectionState}
+                    devices={store.devices}
+                    targetDevice={store.targetDevice}
+                    hidStatus={store.hidStatus}
+                    osPointerObserved={store.osPointerObserved}
+                    lastScanTimestamp={store.lastScanTimestamp}
+                    clickLabTelemetry={store.clickLabMetrics}
+                    scanNotes={store.scanNotes}
+                    profiles={store.profiles}
+                    activeProfileId={store.activeProfileId}
+                    settings={store.settings}
+                    storagePath={store.storagePath}
+                    eventLogs={store.eventLogs}
+                    isScanning={store.isScanning}
+                    onScanDevices={() => store.scanDevices(false)}
+                    onToast={pushToast}
+                  />
+                )}
+
+                {store.activeModule === 'settings' && (
+                  <SettingsPage
+                    settings={store.settings}
+                    profiles={store.profiles}
+                    storagePath={store.storagePath}
+                    onUpdateSettings={store.updateSettings}
+                    onFactoryReset={store.factoryReset}
+                    onToast={pushToast}
+                  />
+                )}
+          </div>
         </main>
       </div>
+
+      <ToastContainer toasts={toasts} onDismiss={dismissToast} />
     </div>
   );
 }
