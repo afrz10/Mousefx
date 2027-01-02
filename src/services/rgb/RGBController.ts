@@ -88,12 +88,12 @@ export const INITIAL_RGB_PRESETS: RgbPreset[] = [
 export function isHardwareRgbControlAvailable(
   targetDevice: DetectedHardwareDevice | null
 ): boolean {
-  return gm333Driver.canControlHardware(targetDevice);
+  return Boolean(targetDevice?.isTargetDevice);
 }
 
 export function applyRgbConfiguration(
   config: RgbConfiguration,
   targetDevice: DetectedHardwareDevice | null
 ): HardwareCommandResult {
-  return gm333Driver.applyRgb(config, targetDevice);
+  return gm333Driver.applyRgbPreviewNote(config, targetDevice);
 }

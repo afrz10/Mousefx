@@ -18,6 +18,8 @@ import type {
   DetectedHardwareDevice,
   DeviceConnectionState,
   DiagnosticReport,
+  Gm333ConfigDumpResult,
+  Gm333ProbeResult,
   HidLibraryStatus,
   MouseProfile,
 } from '../types/mousefx';
@@ -34,6 +36,8 @@ interface DiagnosticsPageProps {
   devices: DetectedHardwareDevice[];
   targetDevice: DetectedHardwareDevice | null;
   hidStatus: HidLibraryStatus;
+  probeResult: Gm333ProbeResult | null;
+  configDump: Gm333ConfigDumpResult | null;
   osPointerObserved: boolean;
   lastScanTimestamp: string | null;
   clickLabTelemetry: ClickLabSessionMetrics;
@@ -53,6 +57,8 @@ export const DiagnosticsPage: React.FC<DiagnosticsPageProps> = ({
   devices,
   targetDevice,
   hidStatus,
+  probeResult,
+  configDump,
   osPointerObserved,
   lastScanTimestamp,
   clickLabTelemetry,
@@ -79,6 +85,8 @@ export const DiagnosticsPage: React.FC<DiagnosticsPageProps> = ({
         devices,
         targetDevice,
         hidStatus,
+        gm333Probe: probeResult,
+        gm333ConfigDump: configDump,
         osPointerObserved,
         lastScanTimestamp,
         clickLabTelemetry,
@@ -100,7 +108,7 @@ export const DiagnosticsPage: React.FC<DiagnosticsPageProps> = ({
 
   useEffect(() => {
     rebuildReport(false);
-  }, [connectionState, devices.length, lastScanTimestamp, profiles.length, activeProfileId]);
+  }, [connectionState, devices.length, lastScanTimestamp, profiles.length, activeProfileId, probeResult, configDump]);
 
   const handleTestConnection = () => {
     const res = gm333Driver.probeDevice(targetDevice);

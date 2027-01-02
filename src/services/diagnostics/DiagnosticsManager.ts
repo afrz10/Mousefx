@@ -5,6 +5,8 @@ import type {
   DetectedHardwareDevice,
   DeviceConnectionState,
   DiagnosticReport,
+  Gm333ConfigDumpResult,
+  Gm333ProbeResult,
   HidLibraryStatus,
   MouseProfile,
   SecurityAuditCheck,
@@ -60,9 +62,9 @@ export function buildSecurityAuditChecks(): SecurityAuditCheck[] {
     },
     {
       id: 'sec-safety-lock',
-      label: 'Read-Only Hardware Lock',
+      label: 'Flash-Write Safety Gate',
       passed: true,
-      detail: 'Unverified outbound HID writes and firmware modifications are hard-blocked.',
+      detail: 'Persistent flash, header bytes (0x00–0x07), and firmware writes are hard-blocked; live RAM RGB requires Report ID 7 signature verification.',
     },
     {
       id: 'sec-offline',
@@ -78,6 +80,8 @@ export async function generateDiagnosticReport(params: {
   devices: DetectedHardwareDevice[];
   targetDevice: DetectedHardwareDevice | null;
   hidStatus: HidLibraryStatus;
+  gm333Probe?: Gm333ProbeResult | null;
+  gm333ConfigDump?: Gm333ConfigDumpResult | null;
   osPointerObserved: boolean;
   lastScanTimestamp: string | null;
   clickLabTelemetry: ClickLabSessionMetrics;
@@ -175,8 +179,8 @@ export async function generateDiagnosticReport(params: {
       model: ANT_ESPORTS_GM333_SPEC.marketingName,
       vidHex: TARGET_VID_HEX,
       pidHex: TARGET_PID_HEX,
-      provisionalStatus: 'Provisional (must be verified on physical GM333)',
-      protocolState: 'Read-Only Safety Lock Active (hardware writes unverified)',
+      provisionalStatus: 'Confirmed live on Windows physical GM333 (0x30FA:0x1440)',
+      protocolState: 'Partially Verified — Read-only probe + volatile RAM RGB (persistent flash locked)',
     },
     connectionSummary: {
       state: params.connectionState,
@@ -194,6 +198,8 @@ export async function generateDiagnosticReport(params: {
       issues: integrity.issues,
     },
     enumeratedDevices: params.devices,
+    gm333Probe: params.gm333Probe ?? null,
+    gm333ConfigDump: params.gm333ConfigDump ?? null,
     clickLabTelemetry: params.clickLabTelemetry,
     recentDeviceEvents,
     errorLogs,
@@ -201,7 +207,7 @@ export async function generateDiagnosticReport(params: {
     notes: [
       ...params.scanNotes,
       'This report excludes passwords, tokens, usernames, and private files.',
-      'Hardware lighting, DPI stage sync, polling rate writes, and EEPROM button remapping remain locked pending GM333 verification.',
+      'Volatile RAM RGB (0x13/0x14) requires verified Report ID 7 status signature. Persistent flash writes (DPI, polling, button EEPROM) remain locked pending GM333 backup review.',
     ],
   };
 }
@@ -229,7 +235,7 @@ export function formatDiagnosticReportAsText(report: DiagnosticReport): string {
     `Available           : ${report.hidLibraryStatus.available ? 'YES' : 'NO'}`,
     `Version             : ${report.hidLibraryStatus.version || 'N/A'}`,
     `Enumerated Count    : ${report.hidLibraryStatus.deviceCount}`,
-    `Status Note         : ${report.hidLibraryStatus.error || 'Operational (read-only)'}`,
+    `Status Note         : ${report.hidLibraryStatus.error || 'Operational'}`,
     '',
     '--- TARGET HARDWARE & CONNECTION ---',
     `Target Model        : ${report.targetSpecification.model}`,
@@ -249,6 +255,49 @@ export function formatDiagnosticReportAsText(report: DiagnosticReport): string {
 
   if (report.configIntegrity.issues.length > 0) {
     report.configIntegrity.issues.forEach((i) => lines.push(`  - ISSUE: ${i}`));
+  }
+
+  lines.push('', '--- GM333 INSTANT A825 PROBE ---');
+  if (!report.gm333Probe) {
+    lines.push('  (No probe executed in current session)');
+  } else {
+    const p = report.gm333Probe;
+    lines.push(
+      `Signature Verified  : ${p.verifiedSignature ? 'YES' : 'NO'}`,
+      `Config Interface    : ${p.usagePage ? `MI_0${p.interfaceNumber ?? '?'} / 0x${p.usagePage.toString(16).toUpperCase().padStart(4, '0')}` : 'Not Found'}`,
+      `Status Reply Hex    : ${p.statusReplyHex || 'N/A'}`,
+      `Live Polling / Prof : ${p.pollingRateHz ? `${p.pollingRateHz} Hz` : 'N/A'} / ${p.activeProfileIndex !== null ? `P${p.activeProfileIndex + 1}` : 'N/A'}`,
+      `Live LED Mode       : ${p.liveLedModeLabel || 'N/A'}${p.liveLedModeId !== null ? ` (id=${p.liveLedModeId})` : ''}`,
+      `Message             : ${p.message}`
+    );
+    if (p.allInterfaces.length > 0) {
+      lines.push('  Interfaces:');
+      p.allInterfaces.forEach((i, idx) => {
+        lines.push(
+          `    [${idx + 1}] MI_0${i.interfaceNumber} | usagePage=0x${i.usagePage.toString(16).toUpperCase().padStart(4, '0')} | usage=0x${i.usage.toString(16).toUpperCase().padStart(2, '0')} | candidate=${i.isConfigCandidate ? 'YES' : 'NO'} | ${i.product}`
+        );
+      });
+    }
+  }
+
+  lines.push('', '--- GM333 READ-ONLY CONFIG BACKUP (0x00–0x7F) ---');
+  if (!report.gm333ConfigDump) {
+    lines.push('  (No config backup read in current session)');
+  } else {
+    const d = report.gm333ConfigDump;
+    lines.push(
+      `Status              : ${d.ok ? 'SAVED' : 'FAILED'}`,
+      `Header Valid        : ${d.headerValid ? 'YES' : 'NO'}`,
+      `Header Hex          : ${d.headerHex || 'N/A'}`,
+      `Config Hex (08..3F) : ${d.configHex || 'N/A'}`,
+      `Backup Path         : ${d.backupPath || 'N/A'}`
+    );
+    if (d.decoded) {
+      lines.push(
+        `Decoded State       : Polling=${d.decoded.pollingRateHz ?? '?'}Hz | Stage=${d.decoded.activeDpiStage ?? '?'} | Mask=${d.decoded.dpiEnabledMaskHex ?? '?'} | LED=${d.decoded.ledModeLabel ?? '?'} | Bright=${d.decoded.brightnessNibble ?? '?'} | FireMs=${d.decoded.fireTimeMs ?? '?'}`
+      );
+    }
+    lines.push(`Message             : ${d.message}`);
   }
 
   lines.push('', '--- ENUMERATED USB / HID DEVICES ---');

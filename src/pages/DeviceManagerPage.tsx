@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   CheckCircle2,
   Cpu,
+  Database,
   Eye,
   Lock,
   RefreshCw,
@@ -14,6 +15,8 @@ import type {
   CapabilityStatus,
   DetectedHardwareDevice,
   DeviceConnectionState,
+  Gm333ConfigDumpResult,
+  Gm333ProbeResult,
   HidLibraryStatus,
 } from '../types/mousefx';
 import {
@@ -36,10 +39,16 @@ interface DeviceManagerPageProps {
   devices: DetectedHardwareDevice[];
   targetDevice: DetectedHardwareDevice | null;
   hidStatus: HidLibraryStatus;
+  probeResult: Gm333ProbeResult | null;
+  configDump: Gm333ConfigDumpResult | null;
+  isProbing: boolean;
+  isDumpingConfig: boolean;
   lastScanTimestamp: string | null;
   scanNotes: string[];
   isScanning: boolean;
   onScanDevices: () => void;
+  onProbeHardware: () => Promise<Gm333ProbeResult | null>;
+  onReadConfigBackup: () => Promise<Gm333ConfigDumpResult>;
   onAuthorizeWebHid: () => void;
   onToast: (level: AppEventLevel, title: string, description?: string) => void;
 }
@@ -49,10 +58,16 @@ export const DeviceManagerPage: React.FC<DeviceManagerPageProps> = ({
   devices,
   targetDevice,
   hidStatus,
+  probeResult,
+  configDump,
+  isProbing,
+  isDumpingConfig,
   lastScanTimestamp,
   scanNotes,
   isScanning,
   onScanDevices,
+  onProbeHardware,
+  onReadConfigBackup,
   onAuthorizeWebHid,
   onToast,
 }) => {
@@ -74,17 +89,13 @@ export const DeviceManagerPage: React.FC<DeviceManagerPageProps> = ({
     return matchesStatus && matchesSearch;
   });
 
-  const handleTestProbe = () => {
+  const handleTestProbe = async () => {
+    if (targetDevice) {
+      await onProbeHardware();
+      return;
+    }
     const result = gm333Driver.probeDevice(targetDevice);
-    onToast(
-      result.status === 'read_only_success'
-        ? 'success'
-        : result.status === 'unavailable'
-        ? 'warning'
-        : 'info',
-      result.title,
-      result.message
-    );
+    onToast('info', result.title, result.message);
   };
 
   return (
@@ -95,7 +106,7 @@ export const DeviceManagerPage: React.FC<DeviceManagerPageProps> = ({
           <div className="flex flex-wrap items-center gap-2.5">
             <ConnectionBadge state={connectionState} />
             <span className="text-[11px] font-mono text-zinc-500">
-              Target: 0x{TARGET_VID_HEX}:0x{TARGET_PID_HEX} (provisional)
+              Target: 0x{TARGET_VID_HEX}:0x{TARGET_PID_HEX} (confirmed)
             </span>
           </div>
           <p className="text-xs text-zinc-400 max-w-2xl leading-relaxed">
@@ -104,9 +115,23 @@ export const DeviceManagerPage: React.FC<DeviceManagerPageProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <button type="button" onClick={handleTestProbe} className="mfx-btn mfx-btn-secondary">
+          <button
+            type="button"
+            onClick={handleTestProbe}
+            disabled={isProbing}
+            className="mfx-btn mfx-btn-secondary"
+          >
             <Cpu className="w-3.5 h-3.5" />
-            <span>Test Connection</span>
+            <span>{isProbing ? 'Probing...' : 'Probe Protocol'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={onReadConfigBackup}
+            disabled={isDumpingConfig || !targetDevice}
+            className="mfx-btn mfx-btn-secondary"
+          >
+            <Database className="w-3.5 h-3.5" />
+            <span>{isDumpingConfig ? 'Reading...' : 'Read & Backup Config'}</span>
           </button>
           {webHidOk && (
             <button type="button" onClick={onAuthorizeWebHid} className="mfx-btn mfx-btn-secondary">
@@ -126,6 +151,131 @@ export const DeviceManagerPage: React.FC<DeviceManagerPageProps> = ({
         </div>
       </section>
 
+      {/* Instant A825 Live Probe & Config Backup Details */}
+      {(probeResult || configDump) && (
+        <section className="mfx-card p-5 space-y-3 text-xs">
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-semibold text-zinc-100">
+              GM333 Instant A825 Protocol Status (Read-Only)
+            </h3>
+            {probeResult && (
+              <span
+                className={`text-[11px] font-mono px-2 py-0.5 rounded-full border ${
+                  probeResult.verifiedSignature
+                    ? 'bg-emerald-500/12 border-emerald-500/30 text-emerald-300'
+                    : 'bg-amber-500/12 border-amber-500/30 text-amber-300'
+                }`}
+              >
+                {probeResult.verifiedSignature ? 'SIGNATURE OK' : 'UNVERIFIED'}
+              </span>
+            )}
+          </div>
+
+          {probeResult && (
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+              <div className="mfx-panel p-3">
+                <div className="text-zinc-500">Status Reply (Report 7)</div>
+                <div className="font-mono text-zinc-200 mt-1 text-[11.5px]">
+                  {probeResult.statusReplyHex || 'N/A'}
+                </div>
+              </div>
+              <div className="mfx-panel p-3">
+                <div className="text-zinc-500">Config Interface</div>
+                <div className="font-mono text-zinc-200 mt-1">
+                  {probeResult.usagePage
+                    ? `MI_0${probeResult.interfaceNumber ?? '?'} / 0x${probeResult.usagePage.toString(16).toUpperCase()}`
+                    : 'Not Found'}
+                </div>
+              </div>
+              <div className="mfx-panel p-3">
+                <div className="text-zinc-500">Live Polling / Profile</div>
+                <div className="font-mono text-zinc-200 mt-1">
+                  {probeResult.pollingRateHz ? `${probeResult.pollingRateHz} Hz` : '—'} · P
+                  {probeResult.activeProfileIndex !== null ? probeResult.activeProfileIndex + 1 : '—'}
+                </div>
+              </div>
+              <div className="mfx-panel p-3">
+                <div className="text-zinc-500">Live LED Mode</div>
+                <div className="text-zinc-200 font-medium mt-1 truncate">
+                  {probeResult.liveLedModeLabel || '—'}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {configDump && configDump.ok && (
+            <div className="mfx-panel p-3.5 space-y-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-medium text-zinc-200">
+                  Read-Only Backup Saved ({configDump.headerValid ? 'Header Validated' : 'Header Differs'})
+                </span>
+                <span className="font-mono text-[11px] text-zinc-400">
+                  Header: {configDump.headerHex}
+                </span>
+              </div>
+              {configDump.decoded && (
+                <div className="font-mono text-[11px] text-zinc-400">
+                  Polling: {configDump.decoded.pollingRateHz ?? '?'} Hz · Active DPI Stage:{' '}
+                  {configDump.decoded.activeDpiStage ?? '?'} · Mask:{' '}
+                  {configDump.decoded.dpiEnabledMaskHex} · LED: {configDump.decoded.ledModeLabel}
+                </div>
+              )}
+              {configDump.backupPath && (
+                <div className="font-mono text-[10.5px] text-zinc-500 truncate">
+                  Saved: {configDump.backupPath}
+                </div>
+              )}
+            </div>
+          )}
+
+          {probeResult && probeResult.allInterfaces.length > 0 && (
+            <div className="space-y-1.5 pt-1">
+              <div className="text-[11px] font-medium text-zinc-400">
+                Detected 0x30FA:0x1440 HID Interfaces ({probeResult.allInterfaces.length})
+              </div>
+              <div className="overflow-x-auto rounded-lg border border-white/[0.06]">
+                <table className="w-full text-left border-collapse text-[11px] font-mono">
+                  <thead>
+                    <tr className="bg-[#0d0e13] border-b border-white/[0.06] text-zinc-500">
+                      <th className="py-1.5 px-2.5 font-medium">Interface</th>
+                      <th className="py-1.5 px-2.5 font-medium">Usage Page</th>
+                      <th className="py-1.5 px-2.5 font-medium">Usage</th>
+                      <th className="py-1.5 px-2.5 font-medium">Product</th>
+                      <th className="py-1.5 px-2.5 font-medium text-right">Config Candidate</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-white/[0.05]">
+                    {probeResult.allInterfaces.map((iface, idx) => (
+                      <tr key={`${iface.path}-${idx}`} className="hover:bg-white/[0.02]">
+                        <td className="py-1.5 px-2.5 text-zinc-300">
+                          {iface.interfaceNumber >= 0 ? `MI_0${iface.interfaceNumber}` : 'N/A'}
+                        </td>
+                        <td className="py-1.5 px-2.5 text-zinc-300">
+                          0x{iface.usagePage.toString(16).toUpperCase().padStart(4, '0')}
+                        </td>
+                        <td className="py-1.5 px-2.5 text-zinc-400">
+                          0x{iface.usage.toString(16).toUpperCase().padStart(2, '0')}
+                        </td>
+                        <td className="py-1.5 px-2.5 text-zinc-400 font-sans truncate max-w-[200px]">
+                          {iface.product}
+                        </td>
+                        <td className="py-1.5 px-2.5 text-right">
+                          {iface.isConfigCandidate ? (
+                            <span className="text-emerald-400">YES (0xFF01)</span>
+                          ) : (
+                            <span className="text-zinc-500">No</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
       {/* Hardware Layer Summary */}
       <section className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
         <div className="mfx-card p-4 space-y-1">
@@ -143,10 +293,10 @@ export const DeviceManagerPage: React.FC<DeviceManagerPageProps> = ({
         <div className="mfx-card p-4 space-y-1">
           <div className="text-zinc-500">Hardware Communication</div>
           <div className="text-sm font-semibold text-amber-300">
-            Read-Only Safety Lock
+            Live RAM RGB · Flash Locked
           </div>
           <div className="text-[11px] text-zinc-500">
-            Unrelated USB devices are never opened; outbound writes blocked.
+            Read-only probe + volatile RAM RGB (0x13/0x14). Persistent flash writes and unrelated USB devices stay locked.
           </div>
         </div>
 
@@ -260,7 +410,8 @@ export const DeviceManagerPage: React.FC<DeviceManagerPageProps> = ({
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Filter capabilities..."
-                className="mfx-input pl-8 py-1.5 text-xs w-48"
+                style={{ paddingLeft: '2rem' }}
+                className="mfx-input py-1.5 text-xs w-48"
               />
             </div>
 

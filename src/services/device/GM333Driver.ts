@@ -1,5 +1,9 @@
 import type {
   DetectedHardwareDevice,
+  Gm333ConfigDumpResult,
+  Gm333LiveRgbRequest,
+  Gm333LiveRgbResult,
+  Gm333ProbeResult,
   MouseProfile,
   RgbConfiguration,
 } from '../../types/mousefx';
@@ -10,6 +14,7 @@ import {
   TARGET_VID,
   TARGET_VID_HEX,
 } from './DeviceProtocol';
+import { isElectronBridgeAvailable } from './UsbScanner';
 
 export interface HardwareCommandResult {
   executedOnHardware: boolean;
@@ -26,22 +31,70 @@ export interface HardwareCommandResult {
 }
 
 /**
- * Modular hardware driver for ANT Esports GM333 (provisional 0x30FA:0x1440).
- * Keeps write transmission locked until physical packet capture and readback
- * verification are completed on an actual GM333 unit.
+ * Modular hardware driver for ANT Esports GM333 (confirmed 0x30FA:0x1440).
+ * Supports read-only Report ID 7 status probe, pure 0x18 0x05 config dump + backup,
+ * and volatile RAM live RGB control (0x13/0x14) verified by status readback.
+ * Persistent flash writes remain locked until user backup dump is reviewed.
  */
 export class GM333Driver {
   readonly driverId = 'gm333-instant-30fa-1440';
   readonly targetVid = TARGET_VID;
   readonly targetPid = TARGET_PID;
-  readonly isWriteProtocolVerified = false;
+  readonly isPersistentFlashWriteVerified = false;
 
-  canControlHardware(targetDevice: DetectedHardwareDevice | null): boolean {
-    return (
-      this.isWriteProtocolVerified &&
-      Boolean(targetDevice?.isTargetDevice) &&
-      !targetDevice?.accessError
-    );
+  canControlLiveRam(probeResult: Gm333ProbeResult | null): boolean {
+    return Boolean(probeResult?.verifiedSignature);
+  }
+
+  async probeLiveProtocol(): Promise<Gm333ProbeResult> {
+    if (!isElectronBridgeAvailable() || !window.mousefxIPC?.probeGm333Hardware) {
+      return {
+        ok: false,
+        verifiedSignature: false,
+        interfacePath: null,
+        interfaceNumber: null,
+        usagePage: null,
+        statusReplyHex: null,
+        pollingRateHz: null,
+        activeProfileIndex: null,
+        liveLedModeId: null,
+        liveLedModeLabel: null,
+        allInterfaces: [],
+        message: 'Native HID protocol probe requires the Windows Electron desktop app.',
+      };
+    }
+    return await window.mousefxIPC.probeGm333Hardware();
+  }
+
+  async readConfigBackup(): Promise<Gm333ConfigDumpResult> {
+    if (!isElectronBridgeAvailable() || !window.mousefxIPC?.readGm333Config) {
+      return {
+        ok: false,
+        backupPath: null,
+        headerHex: null,
+        headerValid: false,
+        configHex: null,
+        decoded: null,
+        message: 'Read-only config dump requires the Windows Electron desktop app.',
+      };
+    }
+    return await window.mousefxIPC.readGm333Config();
+  }
+
+  async applyLiveRamRgb(req: Gm333LiveRgbRequest): Promise<Gm333LiveRgbResult> {
+    if (!isElectronBridgeAvailable() || !window.mousefxIPC?.applyGm333LiveRgb) {
+      return {
+        ok: false,
+        executedOnHardware: false,
+        verifiedReadback: false,
+        requestedModeId: req.modeId,
+        reportedModeId: null,
+        statusReplyHex: null,
+        packetsSent: 0,
+        message: 'Live RAM RGB control requires the Windows Electron desktop app.',
+      };
+    }
+    return await window.mousefxIPC.applyGm333LiveRgb(req);
   }
 
   probeDevice(targetDevice: DetectedHardwareDevice | null): HardwareCommandResult {
@@ -69,13 +122,13 @@ export class GM333Driver {
     return {
       executedOnHardware: false,
       status: 'read_only_success',
-      title: 'Read-Only Descriptor Check Passed',
-      message: `Matched ${targetDevice.productName} (0x${targetDevice.vidHex}:0x${targetDevice.pidHex}) via ${targetDevice.transportSource}. Write protocol remains locked for safety.`,
+      title: 'GM333 Detected on USB Bus',
+      message: `Matched ${targetDevice.productName} (0x${targetDevice.vidHex}:0x${targetDevice.pidHex}) via ${targetDevice.transportSource}. Use "Probe Protocol" in Device Manager or RGB Studio to verify Report ID 7 live status.`,
       timestamp,
     };
   }
 
-  applyRgb(
+  applyRgbPreviewNote(
     rgb: RgbConfiguration,
     targetDevice: DetectedHardwareDevice | null
   ): HardwareCommandResult {
@@ -84,17 +137,17 @@ export class GM333Driver {
       return {
         executedOnHardware: false,
         status: 'preview_only',
-        title: 'Preview Updated (No Mouse Connected)',
-        message: `${rgb.mode.toUpperCase()} (${rgb.hex}, ${rgb.brightness}% brightness) applied to Visual Preview Mode and saved locally. Physical hardware was not modified.`,
+        title: 'Preview Saved Locally',
+        message: `${rgb.mode.toUpperCase()} (${rgb.hex}, ${rgb.brightness}% brightness) saved to Visual Preview Mode. Connect your GM333 to use Hardware Control Mode.`,
         timestamp,
       };
     }
 
     return {
       executedOnHardware: false,
-      status: 'blocked_unverified_protocol',
-      title: 'Saved as Preview Only — Hardware Write Locked',
-      message: `GM333 (${targetDevice.vidHex}:${targetDevice.pidHex}) is detected, but RGB HID commands are not verified for this model yet. No bytes were sent to the mouse.`,
+      status: 'preview_only',
+      title: 'Preview Saved — Switch to Hardware Control Mode',
+      message: `Saved ${rgb.mode.toUpperCase()} (${rgb.hex}) to local preview. To light up your physical GM333 (live RAM, zero flash wear), switch to the Hardware Control Mode tab above.`,
       timestamp,
     };
   }
@@ -109,7 +162,7 @@ export class GM333Driver {
         executedOnHardware: false,
         status: 'no_target_device',
         title: 'Profile Active Locally',
-        message: `"${profile.name}" is active in MOUSEFX local storage. Connect VID 0x${TARGET_VID_HEX} / PID 0x${TARGET_PID_HEX} once hardware protocol verification is complete.`,
+        message: `"${profile.name}" is active in MOUSEFX local storage. Connect VID 0x${TARGET_VID_HEX} / PID 0x${TARGET_PID_HEX}.`,
         timestamp,
       };
     }
@@ -117,7 +170,7 @@ export class GM333Driver {
     return {
       executedOnHardware: false,
       status: 'blocked_unverified_protocol',
-      title: 'Profile Active Locally — Hardware Sync Locked',
+      title: 'Profile Active Locally — Persistent Flash Sync Locked',
       message: `"${profile.name}" was activated locally. ${ANT_ESPORTS_GM333_SPEC.safetyPolicy}`,
       timestamp,
     };

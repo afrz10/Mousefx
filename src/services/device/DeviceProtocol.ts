@@ -1,7 +1,12 @@
-import type { DeviceCapability, DeviceCompatibilitySpec } from '../../types/mousefx';
+import type {
+  DeviceCapability,
+  DeviceCompatibilitySpec,
+  Gm333NativeLedMode,
+  RgbEffectMode,
+} from '../../types/mousefx';
 
 export const APP_NAME = 'MOUSEFX';
-export const APP_VERSION = '1.0.0';
+export const APP_VERSION = '1.1.0';
 export const APP_DEVELOPER = 'Afruz';
 export const APP_REPO_URL = 'https://github.com/afrz10/Mousefx';
 
@@ -9,6 +14,10 @@ export const TARGET_VID = 0x30fa;
 export const TARGET_PID = 0x1440;
 export const TARGET_VID_HEX = '30FA';
 export const TARGET_PID_HEX = '1440';
+
+export const GM333_CONFIG_USAGE_PAGE = 0xff01;
+export const GM333_CONFIG_REPORT_ID = 0x07;
+export const GM333_CONFIG_REPORT_LEN = 8;
 
 export const GM333_PUBLISHED_DPI_STAGES: number[] = [
   1000,
@@ -28,25 +37,79 @@ export const GM333_DEFAULT_STAGE_COLORS: string[] = [
   '#06B6D4', // 12800 DPI
 ];
 
+/**
+ * 14 native hardware lighting modes documented for 0x30FA:0x1440 Instant A825 controllers.
+ */
+export const GM333_NATIVE_LED_MODES: Gm333NativeLedMode[] = [
+  { id: 0, slug: 'dpi-breathing', label: 'DPI Breathing', usesColor: true },
+  { id: 1, slug: 'cycle-breathing', label: 'Cycle Breathing', usesColor: false },
+  { id: 2, slug: 'light-on', label: 'Static (Light On)', usesColor: true },
+  { id: 3, slug: 'flowing-water', label: 'Flowing Water', usesColor: false },
+  { id: 4, slug: 'mono-water', label: 'Mono Water', usesColor: true },
+  { id: 5, slug: 'comet-streak', label: 'Comet Streak', usesColor: false },
+  { id: 6, slug: 'neon', label: 'Neon Wave', usesColor: false },
+  { id: 7, slug: 'ambilight', label: 'Ambilight', usesColor: false },
+  { id: 8, slug: 'flicker', label: 'Flicker', usesColor: false },
+  { id: 9, slug: 'star-trek', label: 'Star Trek', usesColor: false },
+  { id: 10, slug: 'ripple', label: 'Ripple', usesColor: false },
+  { id: 11, slug: 'enraptured', label: 'Enraptured', usesColor: false },
+  { id: 12, slug: 'button-response', label: 'Button Response', usesColor: false },
+  { id: 13, slug: 'led-off', label: 'LED Off', usesColor: false },
+];
+
+export function getNativeLedModeLabel(modeId: number | null | undefined): string {
+  if (typeof modeId !== 'number') return 'Unknown';
+  return GM333_NATIVE_LED_MODES.find((m) => m.id === modeId)?.label || `Mode ${modeId}`;
+}
+
+export function mapPreviewEffectToNativeModeId(mode: RgbEffectMode): number {
+  switch (mode) {
+    case 'static':
+      return 2; // light-on
+    case 'breathing':
+      return 1; // cycle-breathing
+    case 'rainbow':
+      return 6; // neon
+    case 'wave':
+      return 3; // flowing-water
+    case 'reverse':
+      return 5; // comet-streak
+    case 'breeze':
+      return 7; // ambilight
+    default:
+      return 2;
+  }
+}
+
 export const GM333_CAPABILITIES: DeviceCapability[] = [
   {
     id: 'usb-vid-pid-detection',
     name: 'USB VID / PID Hardware Discovery',
     category: 'detection',
     status: 'verified',
-    summary: 'Matches VID 0x30FA / PID 0x1440 via Windows PnP, node-hid read-only enumeration, and WebHID.',
+    summary: 'Confirmed live on ANT Esports GM333 (VID 0x30FA / PID 0x1440) on Windows.',
     technicalNotes:
-      'Compares 16-bit Vendor and Product IDs without sending outbound control packets or opening unrelated devices.',
+      'Matches 16-bit Vendor and Product IDs via Windows PnP, native node-hid, and WebHID.',
     requiresVerifiedHardwareProtocol: false,
   },
   {
     id: 'hid-descriptor-inspection',
-    name: 'HID Interface & Usage Page Inspection',
+    name: 'HID Interface & Read-Only Status Probe',
     category: 'detection',
     status: 'verified',
-    summary: 'Inspects HID usage pages, interface numbers, and report counts exposed by the OS driver stack.',
+    summary: 'Inspects 0x30FA:0x1440 interfaces, sends zero writes, and validates Report ID 7 status signature.',
     technicalNotes:
-      'Read-only descriptor enumeration via WebHID collections and node-hid device metadata.',
+      'Targets vendor config interface (usage page 0xFF01, Report ID 7, 8-byte feature reports) and verifies Instant A825 signature (b3=0x09, b5=0x00).',
+    requiresVerifiedHardwareProtocol: false,
+  },
+  {
+    id: 'hw-config-read-backup',
+    name: 'Read-Only Config Snapshot & Auto-Backup (0x00–0x7F)',
+    category: 'diagnostics',
+    status: 'verified',
+    summary: 'Reads mouse flash region using pure read-only command (0x18 0x05) and saves JSON backup.',
+    technicalNotes:
+      'Saves backup to %APPDATA%\\MOUSEFX\\backups\\ and decodes polling rate, DPI stage, LED mode, and header magic without writing any bytes.',
     requiresVerifiedHardwareProtocol: false,
   },
   {
@@ -56,7 +119,7 @@ export const GM333_CAPABILITIES: DeviceCapability[] = [
     status: 'verified',
     summary: 'Measures Left, Right, Middle, Side Back (X1), Side Forward (X2), scroll ticks, click intervals, and double-click bounce.',
     technicalNotes:
-      'Uses safe foreground window pointer/wheel events inside the Click Lab arena without installing global hooks or interfering with OS mouse control.',
+      'Uses safe foreground window pointer/wheel events inside the Click Lab arena without installing global hooks.',
     requiresVerifiedHardwareProtocol: false,
   },
   {
@@ -66,7 +129,7 @@ export const GM333_CAPABILITIES: DeviceCapability[] = [
     status: 'verified',
     summary: 'Create, edit, rename, duplicate, delete, import, export, and auto-restore profiles locally.',
     technicalNotes:
-      'Atomic JSON persistence in %APPDATA%\\MOUSEFX\\mousefx-config.json (Electron) with localStorage fallback cache.',
+      'Atomic JSON persistence in %APPDATA%\\MOUSEFX\\mousefx-config.json.',
     requiresVerifiedHardwareProtocol: false,
   },
   {
@@ -74,7 +137,7 @@ export const GM333_CAPABILITIES: DeviceCapability[] = [
     name: 'System Diagnostics & Report Exporter',
     category: 'diagnostics',
     status: 'verified',
-    summary: 'Collects real OS, Electron, Node.js, HID library, USB enumeration, config integrity, and event log reports.',
+    summary: 'Collects real OS, Electron, Node.js, HID library, GM333 status signature, config integrity, and event logs.',
     technicalNotes:
       'Exports structured JSON and formatted TXT reports with zero passwords, tokens, or personal telemetry.',
     requiresVerifiedHardwareProtocol: false,
@@ -84,10 +147,20 @@ export const GM333_CAPABILITIES: DeviceCapability[] = [
     name: 'RGB Studio Visual Preview Engine',
     category: 'lighting',
     status: 'preview_only',
-    summary: 'Real-time preview for Static, Breathing, Rainbow, Wave, Reverse, and Breeze effects with brightness, speed, direction, and intensity.',
+    summary: 'Real-time software preview for Static, Breathing, Rainbow, Wave, Reverse, and Breeze effects.',
     technicalNotes:
-      'Software-side canvas/SVG preview and local preset management. Never pretends preview changes affect physical LEDs.',
+      'Software-side visualizer separated cleanly from Hardware Control Mode.',
     requiresVerifiedHardwareProtocol: false,
+  },
+  {
+    id: 'hw-rgb-live-ram',
+    name: 'Live RAM Hardware RGB Control (0x13 / 0x14)',
+    category: 'lighting',
+    status: 'preview_only',
+    summary: 'Volatile RAM lighting control with 14 native Instant A825 modes, zero flash wear, and status readback check.',
+    technicalNotes:
+      'Gated by exact VID 0x30FA / PID 0x1440 / usagePage 0xFF01 match AND verified Report ID 7 status signature (b3=0x09, b5=0x00). Power-cycling restores saved onboard lighting.',
+    requiresVerifiedHardwareProtocol: true,
   },
   {
     id: 'button-software-blueprint',
@@ -96,7 +169,7 @@ export const GM333_CAPABILITIES: DeviceCapability[] = [
     status: 'preview_only',
     summary: 'Interactive 8-button GM333 mapping editor with Left-Click protection and local button profiles.',
     technicalNotes:
-      'Stores desired button assignments locally. Onboard EEPROM remapping requires verified GM333 HID write frames.',
+      'Stores desired button assignments locally until GM333 persistent flash image is verified via backup dump.',
     requiresVerifiedHardwareProtocol: false,
   },
   {
@@ -106,37 +179,17 @@ export const GM333_CAPABILITIES: DeviceCapability[] = [
     status: 'preview_only',
     summary: 'Edit the 6 published DPI stages (1000–12800 DPI), enable/disable stages, and stage indicator colors.',
     technicalNotes:
-      'Stores target DPI tables locally. Hardware DPI register writes remain locked until GM333 protocol verification.',
+      'Stores target DPI tables locally until GM333 persistent flash table is verified.',
     requiresVerifiedHardwareProtocol: false,
   },
   {
-    id: 'hw-rgb-write',
-    name: 'Physical RGB Controller Write',
-    category: 'lighting',
-    status: 'protocol_pending',
-    summary: 'Direct HID feature report write to onboard GM333 LED controller.',
-    technicalNotes:
-      'Locked pending physical GM333 USB packet capture. Public community docs describe 0x30FA:0x1440 Instant A825 variants (e.g., GM320), which must not be blindly applied to GM333 without readback verification.',
-    requiresVerifiedHardwareProtocol: true,
-  },
-  {
     id: 'hw-dpi-write',
-    name: 'Physical DPI Stage Register Sync',
+    name: 'Persistent Flash Write (DPI / Polling / Onboard RGB)',
     category: 'performance',
     status: 'protocol_pending',
-    summary: 'Writing custom DPI values and active stage index into mouse onboard memory.',
+    summary: 'Writing permanent settings into GM333 onboard flash memory.',
     technicalNotes:
-      'Blocked by read-only safety policy until GM333 register map and checksums are captured and verified on real hardware.',
-    requiresVerifiedHardwareProtocol: true,
-  },
-  {
-    id: 'hw-polling-write',
-    name: 'Hardware Polling Rate Reconfiguration',
-    category: 'performance',
-    status: 'protocol_pending',
-    summary: 'Modifying USB polling rate (1000 Hz published spec).',
-    technicalNotes:
-      'Displayed read-only in DPI & Performance until device-side write support is verified. No fake polling-rate toggle is exposed.',
+      'Kept locked until GM333 read-only backup dump (0x00–0x7F) is reviewed to confirm exact byte offsets against Instant A825 reference models.',
     requiresVerifiedHardwareProtocol: true,
   },
   {
@@ -146,7 +199,7 @@ export const GM333_CAPABILITIES: DeviceCapability[] = [
     status: 'protocol_pending',
     summary: 'Flashing button action tables directly to mouse flash/EEPROM.',
     technicalNotes:
-      'Onboard memory support is not claimed or written until verified against a physical ANT Esports GM333 unit.',
+      'Kept locked until GM333 backup dump confirms exact button slot order (buttons 1–8).',
     requiresVerifiedHardwareProtocol: true,
   },
   {
@@ -156,7 +209,7 @@ export const GM333_CAPABILITIES: DeviceCapability[] = [
     status: 'unsupported',
     summary: 'Background process scanning for automatic per-game profile switching.',
     technicalNotes:
-      'Not implemented in this release to avoid unnecessary background polling and OS process inspection.',
+      'Not implemented in this release to avoid unnecessary background polling.',
     requiresVerifiedHardwareProtocol: false,
   },
   {
@@ -164,9 +217,9 @@ export const GM333_CAPABILITIES: DeviceCapability[] = [
     name: 'Firmware Flashing & Keystroke Interception',
     category: 'security',
     status: 'unsupported',
-    summary: 'Undocumented firmware writes, VID/PID header writes, or background keyloggers.',
+    summary: 'Undocumented firmware writes, flash header (0x00–0x07) writes, or background keyloggers.',
     technicalNotes:
-      'Permanently excluded by MOUSEFX safety and security architecture.',
+      'Permanently excluded and hard-blocked by MOUSEFX safety architecture.',
     requiresVerifiedHardwareProtocol: false,
   },
 ];
@@ -175,12 +228,12 @@ export const ANT_ESPORTS_GM333_SPEC: DeviceCompatibilitySpec = {
   modelId: 'ant-esports-gm333',
   marketingName: 'ANT Esports GM333 Gaming Mouse',
   vendorName: 'ANT Esports',
-  chipsetFamily: 'Instant Microelectronics Family (Provisional VID 0x30FA)',
+  chipsetFamily: 'Instant Microelectronics A825 Family (VID 0x30FA / PID 0x1440)',
   targetVid: TARGET_VID,
   targetPid: TARGET_PID,
   targetVidHex: TARGET_VID_HEX,
   targetPidHex: TARGET_PID_HEX,
-  provisionalIdentification: true,
+  provisionalIdentification: false,
   connectionType: 'Wired USB',
   dimensionsMm: '126 × 82 × 42 mm (published)',
   cableSpec: '1.5 m braided USB (published)',
@@ -189,15 +242,16 @@ export const ANT_ESPORTS_GM333_SPEC: DeviceCompatibilitySpec = {
   dpiStagesPublished: GM333_PUBLISHED_DPI_STAGES,
   pollingRateHzPublished: 1000,
   usbInterfaceExpectation:
-    'Composite USB HID (typical: MI_00 Boot Mouse, MI_01 Vendor-Defined Control/Feature interface — verify on physical unit)',
-  protocolVerificationState: 'unverified_read_only',
+    'Composite USB HID (MI_00 Boot Mouse, MI_01 Vendor Config usagePage 0xFF01, Report ID 7, 8-byte feature reports)',
+  protocolVerificationState: 'partially_verified',
   safetyPolicy:
-    'Read-Only Hardware Safety Lock: No unverified USB/HID feature reports, flash writes, or firmware commands are ever sent to VID 0x30FA : PID 0x1440.',
+    'Safe Hardware Policy: Volatile RAM RGB writes (0x13/0x14) require verified Report ID 7 status signature (b3=0x09, b5=0x00) and perform readback check. Persistent flash writes and header bytes (0x00–0x07) remain locked.',
   protocolNotes: [
-    'Provisional identifiers 0x30FA:0x1440 must be confirmed on a physically attached ANT Esports GM333.',
-    'Public open-source Linux projects document Instant A825 mice sharing USB 0x30FA:0x1440 (such as Ant Esports GM320 / EvoFox Blaze), using 8-byte block reads/writes over the vendor config HID interface.',
-    'Because GM333 hardware revision, firmware table layout, and button codes have not been verified in this environment, MOUSEFX refuses to transmit writes derived from other models.',
-    'Flash header bytes (USB VID/PID) and firmware flashing remain permanently read-only.',
+    'Confirmed live on Windows: physical ANT Esports GM333 enumerates as VID 0x30FA / PID 0x1440.',
+    'Protocol follows Instant A825 Report ID 7 (8-byte feature reports on usagePage 0xFF01) documented by open-source community tools for 0x30FA:0x1440 mice.',
+    'Live RAM lighting (0x13/0x14) makes zero flash writes and resets to onboard defaults after USB replug/power cycle.',
+    'Config dump uses pure read command 0x18 0x05 only and saves an automatic JSON backup to %APPDATA%\\MOUSEFX\\backups\\.',
+    'Persistent flash writes remain disabled until GM333 0x00–0x7F layout is verified from your unit.',
   ],
   capabilities: GM333_CAPABILITIES,
 };

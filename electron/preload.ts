@@ -9,6 +9,9 @@ const ALLOWED_INVOKE_CHANNELS = {
   SET_WINDOWS_STARTUP: 'mousefx:set-startup',
   SET_TRAY_BEHAVIOR: 'mousefx:set-tray-behavior',
   OPEN_EXTERNAL: 'mousefx:open-external',
+  GM333_PROBE: 'mousefx:gm333-probe',
+  GM333_READ_CONFIG: 'mousefx:gm333-read-config',
+  GM333_APPLY_LIVE_RGB: 'mousefx:gm333-apply-live-rgb',
 } as const;
 
 const TRAY_ACTION_CHANNEL = 'mousefx:tray-action';
@@ -30,6 +33,16 @@ contextBridge.exposeInMainWorld('mousefxIPC', {
     ipcRenderer.invoke(ALLOWED_INVOKE_CHANNELS.SET_TRAY_BEHAVIOR, Boolean(minimizeToTray)),
   openExternalUrl: (url: string) =>
     ipcRenderer.invoke(ALLOWED_INVOKE_CHANNELS.OPEN_EXTERNAL, String(url)),
+  probeGm333Hardware: () => ipcRenderer.invoke(ALLOWED_INVOKE_CHANNELS.GM333_PROBE),
+  readGm333Config: () => ipcRenderer.invoke(ALLOWED_INVOKE_CHANNELS.GM333_READ_CONFIG),
+  applyGm333LiveRgb: (req: {
+    modeId: number;
+    speed: number;
+    brightness: number;
+    r: number;
+    g: number;
+    b: number;
+  }) => ipcRenderer.invoke(ALLOWED_INVOKE_CHANNELS.GM333_APPLY_LIVE_RGB, req),
   onTrayAction: (callback: (action: TrayAction) => void) => {
     const listener = (_event: IpcRendererEvent, action: unknown) => {
       if (action === 'rescan' || action === 'open-rgb' || action === 'open-diagnostics') {

@@ -409,7 +409,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             <span className="font-mono text-xs text-zinc-500">v{APP_VERSION}</span>
           </div>
           <p className="text-xs text-zinc-400 leading-relaxed max-w-2xl">
-            Offline desktop customization and diagnostic software for the ANT Esports GM333 gaming mouse (provisional VID 0x{TARGET_VID_HEX} / PID 0x{TARGET_PID_HEX}). Built by <span className="text-zinc-200 font-medium">{APP_DEVELOPER}</span>.
+            Offline desktop customization and diagnostic software for the ANT Esports GM333 gaming mouse (confirmed VID 0x{TARGET_VID_HEX} / PID 0x{TARGET_PID_HEX}). Built by <span className="text-zinc-200 font-medium">{APP_DEVELOPER}</span>.
           </p>
         </div>
 

@@ -1,27 +1,36 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Check,
+  CheckCircle2,
   Edit3,
   Eye,
   Lock,
   Plus,
+  RefreshCw,
   RotateCcw,
   Save,
   Trash2,
   X,
+  Zap,
 } from 'lucide-react';
 import type {
   AppEventLevel,
   DetectedHardwareDevice,
+  Gm333LiveRgbRequest,
+  Gm333LiveRgbResult,
+  Gm333ProbeResult,
   MouseProfile,
   RgbConfiguration,
   RgbEffectMode,
   RgbPreset,
 } from '../types/mousefx';
 import {
+  GM333_NATIVE_LED_MODES,
+  mapPreviewEffectToNativeModeId,
+} from '../services/device/DeviceProtocol';
+import {
   applyRgbConfiguration,
   DEFAULT_RGB_CONFIG,
-  isHardwareRgbControlAvailable,
   RGB_COLOR_PRESETS,
   RGB_EFFECT_MODES,
 } from '../services/rgb/RGBController';
@@ -33,9 +42,14 @@ import { ConfirmDialog } from '../components/ui/ConfirmDialog';
 interface RgbStudioPageProps {
   activeProfile: MouseProfile;
   targetDevice: DetectedHardwareDevice | null;
+  probeResult: Gm333ProbeResult | null;
+  isProbing: boolean;
+  isApplyingLiveRgb: boolean;
   rgbPresets: RgbPreset[];
   customColors: string[];
   reducedMotion: boolean;
+  onProbeHardware: () => Promise<Gm333ProbeResult | null>;
+  onApplyLiveRgb: (req: Gm333LiveRgbRequest) => Promise<Gm333LiveRgbResult>;
   onSaveRgbToProfile: (config: RgbConfiguration) => Promise<void>;
   onUpdatePresets: (presets: RgbPreset[]) => Promise<void>;
   onUpdateCustomColors: (colors: string[]) => Promise<void>;
@@ -45,9 +59,14 @@ interface RgbStudioPageProps {
 export const RgbStudioPage: React.FC<RgbStudioPageProps> = ({
   activeProfile,
   targetDevice,
+  probeResult,
+  isProbing,
+  isApplyingLiveRgb,
   rgbPresets,
   customColors,
   reducedMotion,
+  onProbeHardware,
+  onApplyLiveRgb,
   onSaveRgbToProfile,
   onUpdatePresets,
   onUpdateCustomColors,
@@ -61,14 +80,23 @@ export const RgbStudioPage: React.FC<RgbStudioPageProps> = ({
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
   const [deleteTarget, setDeleteTarget] = useState<RgbPreset | null>(null);
-  const [activeModeTab, setActiveModeTab] = useState<'preview' | 'hardware'>('preview');
+  const [activeModeTab, setActiveModeTab] = useState<'preview' | 'hardware'>(
+    targetDevice ? 'hardware' : 'preview'
+  );
+  const [hwModeId, setHwModeId] = useState<number>(() =>
+    mapPreviewEffectToNativeModeId(activeProfile.rgb.mode)
+  );
+  const [hwSpeed, setHwSpeed] = useState<number>(2);
+  const [hwBrightness, setHwBrightness] = useState<number>(4);
+  const [lastLiveResult, setLastLiveResult] = useState<Gm333LiveRgbResult | null>(null);
 
-  const hwAvailable = isHardwareRgbControlAvailable(targetDevice);
+  const hwVerified = Boolean(probeResult?.verifiedSignature);
 
   // Sync draft when switching active profile
   useEffect(() => {
     setConfig({ ...activeProfile.rgb });
     setHexInput(activeProfile.rgb.hex);
+    setHwModeId(mapPreviewEffectToNativeModeId(activeProfile.rgb.mode));
   }, [activeProfile.id]);
 
   // Smooth preview animation loop (paused automatically in static or reduced motion)
@@ -125,6 +153,18 @@ export const RgbStudioPage: React.FC<RgbStudioPageProps> = ({
 
   const handleApplySettings = async () => {
     await onSaveRgbToProfile(config);
+    if (activeModeTab === 'hardware' && hwVerified) {
+      const res = await onApplyLiveRgb({
+        modeId: hwModeId,
+        speed: hwSpeed,
+        brightness: hwBrightness,
+        r: config.r,
+        g: config.g,
+        b: config.b,
+      });
+      setLastLiveResult(res);
+      return;
+    }
     const result = applyRgbConfiguration(config, targetDevice);
     onToast(
       result.executedOnHardware ? 'success' : 'info',
@@ -133,10 +173,26 @@ export const RgbStudioPage: React.FC<RgbStudioPageProps> = ({
     );
   };
 
+  const handleApplyLiveHardwareNow = async () => {
+    await onSaveRgbToProfile(config);
+    const res = await onApplyLiveRgb({
+      modeId: hwModeId,
+      speed: hwSpeed,
+      brightness: hwBrightness,
+      r: config.r,
+      g: config.g,
+      b: config.b,
+    });
+    setLastLiveResult(res);
+  };
+
   const handleReset = () => {
     setConfig({ ...DEFAULT_RGB_CONFIG });
     setHexInput(DEFAULT_RGB_CONFIG.hex);
-    onToast('info', 'Preview Reset', 'Lighting parameters reset to default Steel Blue static preview.');
+    setHwModeId(2);
+    setHwSpeed(2);
+    setHwBrightness(4);
+    onToast('info', 'Preview Reset', 'Lighting parameters reset to default Steel Blue static.');
   };
 
   const handleSavePreset = async () => {
@@ -181,6 +237,7 @@ export const RgbStudioPage: React.FC<RgbStudioPageProps> = ({
     setSelectedPresetId(preset.id);
     setConfig({ ...preset.config });
     setHexInput(preset.config.hex);
+    setHwModeId(mapPreviewEffectToNativeModeId(preset.config.mode));
   };
 
   const supportsColor = config.mode !== 'rainbow' && config.mode !== 'wave';
@@ -188,7 +245,7 @@ export const RgbStudioPage: React.FC<RgbStudioPageProps> = ({
 
   return (
     <div className="space-y-5 mfx-page-enter">
-      {/* Mode Banner: Explicit Visual Preview vs Hardware Control Mode */}
+      {/* Mode Banner: Visual Preview vs Live RAM Hardware Control */}
       <section className="mfx-card p-4 lg:p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="flex flex-wrap items-center gap-3">
           <div className="inline-flex p-1 rounded-lg bg-[#0b0c10] border border-white/[0.07]">
@@ -213,7 +270,11 @@ export const RgbStudioPage: React.FC<RgbStudioPageProps> = ({
                   : 'text-zinc-500 hover:text-zinc-300'
               }`}
             >
-              <Lock className="w-3.5 h-3.5 text-amber-400" />
+              {hwVerified ? (
+                <Zap className="w-3.5 h-3.5 text-emerald-400" />
+              ) : (
+                <Lock className="w-3.5 h-3.5 text-amber-400" />
+              )}
               <span>Hardware Control Mode</span>
             </button>
           </div>
@@ -221,7 +282,9 @@ export const RgbStudioPage: React.FC<RgbStudioPageProps> = ({
           <span className="text-xs text-zinc-400">
             {activeModeTab === 'preview'
               ? 'Preview updates immediately and never alters physical LEDs.'
-              : 'Preview Only — GM333 HID lighting commands are not yet verified.'}
+              : hwVerified
+              ? 'Instant A825 verified — writes volatile RAM only (zero flash wear).'
+              : 'Probe your GM333 (0x30FA:0x1440) to unlock Live RAM RGB control.'}
           </span>
         </div>
 
@@ -230,27 +293,140 @@ export const RgbStudioPage: React.FC<RgbStudioPageProps> = ({
             <RotateCcw className="w-3.5 h-3.5" />
             <span>Reset</span>
           </button>
-          <button type="button" onClick={handleApplySettings} className="mfx-btn mfx-btn-primary">
+          <button
+            type="button"
+            onClick={handleApplySettings}
+            disabled={isApplyingLiveRgb}
+            className="mfx-btn mfx-btn-primary"
+          >
             <Save className="w-3.5 h-3.5" />
-            <span>Apply (Preview Only)</span>
+            <span>
+              {isApplyingLiveRgb
+                ? 'Sending...'
+                : activeModeTab === 'hardware' && hwVerified
+                ? 'Apply to Mouse (Live RAM)'
+                : 'Save Preview'}
+            </span>
           </button>
         </div>
       </section>
 
       {activeModeTab === 'hardware' && (
-        <div className="rounded-xl border border-amber-500/25 bg-amber-500/[0.06] px-4 py-3 text-xs text-amber-200/90 flex items-start gap-2.5">
-          <Lock className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-          <div className="space-y-1">
-            <div className="font-semibold text-amber-300">
-              Hardware Control Mode Locked — Preview Only
+        <section className="mfx-card p-5 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2 text-sm font-semibold text-zinc-100">
+                {hwVerified ? (
+                  <>
+                    <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                    <span>Live RAM Lighting Control (Instant A825 Verified)</span>
+                  </>
+                ) : (
+                  <>
+                    <Lock className="w-4 h-4 text-amber-400" />
+                    <span>Protocol Probe Required Before Live Control</span>
+                  </>
+                )}
+              </div>
+              <p className="text-xs text-zinc-400 leading-relaxed">
+                {hwVerified
+                  ? `Ready on MI_0${probeResult?.interfaceNumber ?? 1} (usagePage 0xFF01, Report ID 7). Uses volatile RAM commands 0x13/0x14 with readback verification — zero flash wear; power-cycling restores onboard defaults.`
+                  : probeResult?.message ||
+                    'Click "Probe Protocol" to send a safe read-only Report ID 7 status check on your GM333 (0x30FA:0x1440).'}
+              </p>
             </div>
-            <p className="text-amber-200/75 leading-relaxed">
-              {hwAvailable
-                ? 'Hardware lighting control is ready.'
-                : 'Physical USB lighting commands for ANT Esports GM333 (provisional VID 0x30FA / PID 0x1440) have not been verified against real hardware in this build. To keep your mouse safe, MOUSEFX blocks all unverified HID feature report writes and firmware commands.'}
-            </p>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={onProbeHardware}
+                disabled={isProbing}
+                className="mfx-btn mfx-btn-secondary"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isProbing ? 'animate-spin' : ''}`} />
+                <span>{isProbing ? 'Probing...' : 'Probe Protocol'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleApplyLiveHardwareNow}
+                disabled={!hwVerified || isApplyingLiveRgb}
+                className="mfx-btn mfx-btn-primary"
+              >
+                <Zap className="w-3.5 h-3.5" />
+                <span>{isApplyingLiveRgb ? 'Applying...' : 'Send Live RGB'}</span>
+              </button>
+            </div>
           </div>
-        </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-4 pt-3 border-t border-white/[0.06]">
+            <div className="md:col-span-6 space-y-1.5">
+              <label htmlFor="hw-led-mode-select" className="text-xs font-medium text-zinc-400">
+                Native GM333 Hardware Mode (0–13)
+              </label>
+              <select
+                id="hw-led-mode-select"
+                value={hwModeId}
+                onChange={(e) => setHwModeId(Number(e.target.value))}
+                className="mfx-input w-full"
+              >
+                {GM333_NATIVE_LED_MODES.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.id} — {m.label}{m.usesColor ? ' (Uses RGB Color)' : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="md:col-span-3 space-y-1.5">
+              <div className="flex justify-between text-xs">
+                <label htmlFor="hw-speed-slider" className="text-zinc-400 font-medium">HW Speed</label>
+                <span className="font-mono text-zinc-300">{hwSpeed} / 5</span>
+              </div>
+              <input
+                id="hw-speed-slider"
+                type="range"
+                min={0}
+                max={5}
+                value={hwSpeed}
+                onChange={(e) => setHwSpeed(Number(e.target.value))}
+                className="mfx-slider mt-2"
+              />
+            </div>
+
+            <div className="md:col-span-3 space-y-1.5">
+              <div className="flex justify-between text-xs">
+                <label htmlFor="hw-bright-slider" className="text-zinc-400 font-medium">HW Brightness</label>
+                <span className="font-mono text-zinc-300">{hwBrightness} / 4</span>
+              </div>
+              <input
+                id="hw-bright-slider"
+                type="range"
+                min={0}
+                max={4}
+                value={hwBrightness}
+                onChange={(e) => setHwBrightness(Number(e.target.value))}
+                className="mfx-slider mt-2"
+              />
+            </div>
+          </div>
+
+          {lastLiveResult && (
+            <div
+              className={`rounded-lg border px-3.5 py-2.5 text-xs ${
+                lastLiveResult.ok
+                  ? 'border-emerald-500/25 bg-emerald-500/[0.06] text-emerald-200'
+                  : 'border-amber-500/25 bg-amber-500/[0.06] text-amber-200'
+              }`}
+            >
+              <span className="font-medium">{lastLiveResult.message}</span>
+              {lastLiveResult.statusReplyHex && (
+                <span className="ml-2 font-mono text-[11px] opacity-80">
+                  [{lastLiveResult.statusReplyHex}]
+                </span>
+              )}
+            </div>
+          )}
+        </section>
       )}
 
       {/* Main Split: Controls + Live Mouse Preview */}

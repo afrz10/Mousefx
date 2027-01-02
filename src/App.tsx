@@ -227,9 +227,14 @@ export default function App() {
                   <RgbStudioPage
                     activeProfile={store.activeProfile}
                     targetDevice={store.targetDevice}
+                    probeResult={store.probeResult}
+                    isProbing={store.isProbing}
+                    isApplyingLiveRgb={store.isApplyingLiveRgb}
                     rgbPresets={store.rgbPresets}
                     customColors={store.customColors}
                     reducedMotion={store.settings.reducedMotion}
+                    onProbeHardware={() => store.probeHardware(false)}
+                    onApplyLiveRgb={store.applyLiveRgb}
                     onSaveRgbToProfile={store.updateActiveProfileRgb}
                     onUpdatePresets={store.updateRgbPresets}
                     onUpdateCustomColors={store.updateCustomColors}
@@ -272,10 +277,16 @@ export default function App() {
                     devices={store.devices}
                     targetDevice={store.targetDevice}
                     hidStatus={store.hidStatus}
+                    probeResult={store.probeResult}
+                    configDump={store.configDump}
+                    isProbing={store.isProbing}
+                    isDumpingConfig={store.isDumpingConfig}
                     lastScanTimestamp={store.lastScanTimestamp}
                     scanNotes={store.scanNotes}
                     isScanning={store.isScanning}
                     onScanDevices={() => store.scanDevices(false)}
+                    onProbeHardware={() => store.probeHardware(false)}
+                    onReadConfigBackup={store.readConfigBackup}
                     onAuthorizeWebHid={store.authorizeWebHid}
                     onToast={pushToast}
                   />
@@ -299,6 +310,8 @@ export default function App() {
                     devices={store.devices}
                     targetDevice={store.targetDevice}
                     hidStatus={store.hidStatus}
+                    probeResult={store.probeResult}
+                    configDump={store.configDump}
                     osPointerObserved={store.osPointerObserved}
                     lastScanTimestamp={store.lastScanTimestamp}
                     clickLabTelemetry={store.clickLabMetrics}

@@ -102,7 +102,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                     0x{targetDevice?.vidHex || TARGET_VID_HEX}
                   </span>{' '}
                   <span className="text-zinc-600">
-                    ({targetDevice ? 'detected' : 'provisional'})
+                    ({targetDevice ? 'detected' : 'confirmed target'})
                   </span>
                 </span>
                 <span className="text-zinc-500">
@@ -111,13 +111,13 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
                     0x{targetDevice?.pidHex || TARGET_PID_HEX}
                   </span>{' '}
                   <span className="text-zinc-600">
-                    ({targetDevice ? 'detected' : 'provisional'})
+                    ({targetDevice ? 'detected' : 'confirmed target'})
                   </span>
                 </span>
                 <span className="text-zinc-500">
                   Compatibility:{' '}
                   <span className="text-zinc-200 font-medium">
-                    Read-Only / Preview Safe
+                    Live RAM RGB · Flash Locked
                   </span>
                 </span>
               </div>
@@ -386,7 +386,7 @@ export const OverviewPage: React.FC<OverviewPageProps> = ({
               </div>
             </div>
             <p className="mt-3 text-xs text-zinc-500 leading-relaxed">
-              Hardware writes are disabled until packet structures are verified on a physically connected ANT Esports GM333. Local software features, profiles, RGB preview, Click Lab, and diagnostics are fully functional offline.
+              Volatile RAM RGB lighting (0x13/0x14) unlocks once Report ID 7 status verification succeeds on your GM333 (0x30FA:0x1440). Persistent flash writes (DPI, polling rate, onboard button EEPROM) remain locked until a read-only backup dump is reviewed.
             </p>
           </section>
         </div>

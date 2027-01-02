@@ -9,6 +9,9 @@ import type {
   ClickLabSessionMetrics,
   DetectedHardwareDevice,
   DeviceConnectionState,
+  Gm333ConfigDumpResult,
+  Gm333LiveRgbRequest,
+  Gm333ProbeResult,
   HidLibraryStatus,
   ModuleId,
   MouseProfile,
@@ -20,6 +23,8 @@ import {
   describeConnectionState,
   performDeviceScan,
 } from '../services/device/DeviceManager';
+import { gm333Driver } from '../services/device/GM333Driver';
+import { getNativeLedModeLabel } from '../services/device/DeviceProtocol';
 import { subscribeHidHotplug } from '../services/device/HidManager';
 import { isElectronBridgeAvailable } from '../services/device/UsbScanner';
 import {
@@ -69,12 +74,19 @@ export function useMouseFxStore(
   const [scanNotes, setScanNotes] = useState<string[]>([]);
   const [isScanning, setIsScanning] = useState(false);
   const [osPointerObserved, setOsPointerObserved] = useState(false);
+  const [probeResult, setProbeResult] = useState<Gm333ProbeResult | null>(null);
+  const [configDump, setConfigDump] = useState<Gm333ConfigDumpResult | null>(null);
+  const [isProbing, setIsProbing] = useState(false);
+  const [isDumpingConfig, setIsDumpingConfig] = useState(false);
+  const [isApplyingLiveRgb, setIsApplyingLiveRgb] = useState(false);
   const [clickLabMetrics, setClickLabMetrics] = useState<ClickLabSessionMetrics>(
     INITIAL_CLICK_LAB_METRICS
   );
   const [eventLogs, setEventLogs] = useState<AppLogEntry[]>([]);
 
   const prevConnectionRef = useRef<DeviceConnectionState>('disconnected');
+  const probeResultRef = useRef<Gm333ProbeResult | null>(null);
+  probeResultRef.current = probeResult;
 
   const logEvent = useCallback(
     (level: AppEventLevel, category: AppEventCategory, title: string, detail: string) => {
@@ -89,6 +101,96 @@ export function useMouseFxStore(
       setEventLogs((prev) => [entry, ...prev.slice(0, MAX_EVENT_LOGS - 1)]);
     },
     []
+  );
+
+  const probeHardware = useCallback(
+    async (silent = false) => {
+      setIsProbing(true);
+      try {
+        const res = await gm333Driver.probeLiveProtocol();
+        setProbeResult(res);
+        logEvent(
+          res.verifiedSignature ? 'success' : 'warning',
+          'hardware',
+          res.verifiedSignature ? 'GM333 Protocol Verified (Read-Only)' : 'Protocol Probe Incomplete',
+          res.message
+        );
+        if (!silent) {
+          pushToast(
+            res.verifiedSignature ? 'success' : 'warning',
+            res.verifiedSignature ? 'Instant A825 Protocol Verified' : 'Probe Notice',
+            res.message
+          );
+        }
+        return res;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        logEvent('error', 'hardware', 'Protocol Probe Error', msg);
+        if (!silent) pushToast('error', 'Probe Error', msg);
+        return null;
+      } finally {
+        setIsProbing(false);
+      }
+    },
+    [logEvent, pushToast]
+  );
+
+  const readConfigBackup = useCallback(async () => {
+    setIsDumpingConfig(true);
+    try {
+      const res = await gm333Driver.readConfigBackup();
+      setConfigDump(res);
+      logEvent(
+        res.ok ? 'success' : 'error',
+        'hardware',
+        res.ok ? 'Config Backup Saved (0x00–0x7F)' : 'Config Read Failed',
+        res.message
+      );
+      pushToast(
+        res.ok ? (res.headerValid ? 'success' : 'warning') : 'error',
+        res.ok ? 'Read-Only Backup Complete' : 'Backup Failed',
+        res.message
+      );
+      return res;
+    } finally {
+      setIsDumpingConfig(false);
+    }
+  }, [logEvent, pushToast]);
+
+  const applyLiveRgb = useCallback(
+    async (req: Gm333LiveRgbRequest) => {
+      setIsApplyingLiveRgb(true);
+      try {
+        const res = await gm333Driver.applyLiveRamRgb(req);
+        logEvent(
+          res.ok ? 'success' : res.executedOnHardware ? 'warning' : 'error',
+          'rgb',
+          res.ok ? 'Live RAM RGB Applied (Verified)' : 'Live RAM RGB Result',
+          res.message
+        );
+        pushToast(
+          res.ok ? 'success' : res.executedOnHardware ? 'warning' : 'error',
+          res.ok ? 'Mouse RGB Updated (Live RAM)' : 'Hardware Update Notice',
+          res.message
+        );
+        if (res.statusReplyHex && res.reportedModeId !== null) {
+          setProbeResult((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  statusReplyHex: res.statusReplyHex,
+                  liveLedModeId: res.reportedModeId,
+                  liveLedModeLabel: getNativeLedModeLabel(res.reportedModeId),
+                }
+              : prev
+          );
+        }
+        return res;
+      } finally {
+        setIsApplyingLiveRgb(false);
+      }
+    },
+    [logEvent, pushToast]
   );
 
   const scanDevices = useCallback(
@@ -121,6 +223,13 @@ export function useMouseFxStore(
             pushToast(level, info.label, info.detail);
           }
         }
+
+        if (snap.targetDevice && (stateChanged || !probeResultRef.current)) {
+          probeHardware(true);
+        } else if (!snap.targetDevice) {
+          setProbeResult(null);
+        }
+
         prevConnectionRef.current = snap.connectionState;
         return snap;
       } catch (err) {
@@ -133,7 +242,7 @@ export function useMouseFxStore(
         setIsScanning(false);
       }
     },
-    [logEvent, pushToast]
+    [logEvent, pushToast, probeHardware]
   );
 
   const authorizeWebHid = useCallback(async () => {
@@ -273,7 +382,7 @@ export function useMouseFxStore(
       if (!res.ok) {
         pushToast('error', 'Failed to Activate Profile', res.error);
       } else if (prof) {
-        logEvent('info', 'profile', `Profile Activated: ${prof.name}`, 'Active configuration updated locally (hardware sync remains read-only).');
+        logEvent('info', 'profile', `Profile Activated: ${prof.name}`, 'Active configuration updated locally (persistent flash sync locked; live RAM RGB available in RGB Studio).');
       }
     },
     [profiles, logEvent, pushToast]
@@ -417,6 +526,14 @@ export function useMouseFxStore(
     isScanning,
     osPointerObserved,
     setOsPointerObserved,
+    probeResult,
+    configDump,
+    isProbing,
+    isDumpingConfig,
+    isApplyingLiveRgb,
+    probeHardware,
+    readConfigBackup,
+    applyLiveRgb,
     clickLabMetrics,
     setClickLabMetrics,
     eventLogs,

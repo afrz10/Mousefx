@@ -9,6 +9,12 @@ import {
 } from '../services/storageService';
 import { scanHostUsbDevices } from '../services/usbScanner';
 
+import {
+  applyGm333LiveRamRgb,
+  probeGm333Status,
+  readGm333ConfigBackup,
+} from '../services/gm333ProtocolService';
+
 export const IPC_CHANNELS = {
   SCAN_DEVICES: 'mousefx:scan-devices',
   HID_STATUS: 'mousefx:hid-status',
@@ -18,6 +24,9 @@ export const IPC_CHANNELS = {
   SET_WINDOWS_STARTUP: 'mousefx:set-startup',
   SET_TRAY_BEHAVIOR: 'mousefx:set-tray-behavior',
   OPEN_EXTERNAL: 'mousefx:open-external',
+  GM333_PROBE: 'mousefx:gm333-probe',
+  GM333_READ_CONFIG: 'mousefx:gm333-read-config',
+  GM333_APPLY_LIVE_RGB: 'mousefx:gm333-apply-live-rgb',
   TRAY_ACTION: 'mousefx:tray-action',
 } as const;
 
@@ -122,5 +131,37 @@ export function registerIpcHandlers(options: {
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
+  });
+
+  ipcMain.handle(IPC_CHANNELS.GM333_PROBE, async () => {
+    return probeGm333Status();
+  });
+
+  ipcMain.handle(IPC_CHANNELS.GM333_READ_CONFIG, async () => {
+    return await readGm333ConfigBackup(userDataDir);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.GM333_APPLY_LIVE_RGB, async (_event, rawReq: unknown) => {
+    if (!rawReq || typeof rawReq !== 'object' || Array.isArray(rawReq)) {
+      return {
+        ok: false,
+        executedOnHardware: false,
+        verifiedReadback: false,
+        requestedModeId: -1,
+        reportedModeId: null,
+        statusReplyHex: null,
+        packetsSent: 0,
+        message: 'Invalid live RGB request payload.',
+      };
+    }
+    const r = rawReq as Record<string, unknown>;
+    return await applyGm333LiveRamRgb({
+      modeId: Number(r.modeId),
+      speed: Number(r.speed),
+      brightness: Number(r.brightness),
+      r: Number(r.r),
+      g: Number(r.g),
+      b: Number(r.b),
+    });
   });
 }

@@ -2,7 +2,7 @@
   "name": "mousefx",
   "productName": "MOUSEFX",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "MOUSEFX — Professional gaming mouse customization, diagnostics, and control utility for ANT Esports GM333 (VID 0x30FA / PID 0x1440).",
   "author": "Afruz",
   "homepage": "https://github.com/afrz10/Mousefx",

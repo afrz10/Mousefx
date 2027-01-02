@@ -323,6 +323,8 @@ export interface DiagnosticReport {
     issues: string[];
   };
   enumeratedDevices: DetectedHardwareDevice[];
+  gm333Probe?: Gm333ProbeResult | null;
+  gm333ConfigDump?: Gm333ConfigDumpResult | null;
   clickLabTelemetry: ClickLabSessionMetrics;
   recentDeviceEvents: AppLogEntry[];
   errorLogs: AppLogEntry[];
@@ -383,6 +385,79 @@ export interface SystemInfoResponse {
   isPackaged: boolean;
 }
 
+export interface Gm333NativeLedMode {
+  id: number;
+  slug: string;
+  label: string;
+  usesColor: boolean;
+}
+
+export interface Gm333InterfaceInfo {
+  path: string;
+  interfaceNumber: number;
+  usagePage: number;
+  usage: number;
+  product: string;
+  hasReportId7: boolean;
+  isConfigCandidate: boolean;
+}
+
+export interface Gm333ProbeResult {
+  ok: boolean;
+  verifiedSignature: boolean;
+  interfacePath: string | null;
+  interfaceNumber: number | null;
+  usagePage: number | null;
+  statusReplyHex: string | null;
+  pollingRateHz: number | null;
+  activeProfileIndex: number | null;
+  liveLedModeId: number | null;
+  liveLedModeLabel: string | null;
+  allInterfaces: Gm333InterfaceInfo[];
+  message: string;
+  error?: string;
+}
+
+export interface Gm333ConfigDumpResult {
+  ok: boolean;
+  backupPath: string | null;
+  headerHex: string | null;
+  headerValid: boolean;
+  configHex: string | null;
+  decoded: {
+    pollingRateHz: number | null;
+    activeDpiStage: number | null;
+    dpiEnabledMaskHex: string | null;
+    ledModeId: number | null;
+    ledModeLabel: string | null;
+    brightnessNibble: number | null;
+    fireTimeMs: number | null;
+  } | null;
+  message: string;
+  error?: string;
+}
+
+export interface Gm333LiveRgbRequest {
+  modeId: number;     // 0..13
+  speed: number;      // 0..5
+  brightness: number; // 0..4
+  r: number;          // 0..255
+  g: number;          // 0..255
+  b: number;          // 0..255
+}
+
+export interface Gm333LiveRgbResult {
+  ok: boolean;
+  executedOnHardware: boolean;
+  verifiedReadback: boolean;
+  requestedModeId: number;
+  reportedModeId: number | null;
+  statusReplyHex: string | null;
+  packetsSent: number;
+  message: string;
+  error?: string;
+}
+
 export interface MouseFxElectronAPI {
   isElectron: true;
   platform: string;
@@ -394,6 +469,9 @@ export interface MouseFxElectronAPI {
   setWindowsStartup: (enabled: boolean) => Promise<{ ok: boolean; enabled: boolean; error?: string }>;
   setTrayBehavior: (minimizeToTray: boolean) => Promise<{ ok: boolean }>;
   openExternalUrl: (url: string) => Promise<{ ok: boolean; error?: string }>;
+  probeGm333Hardware: () => Promise<Gm333ProbeResult>;
+  readGm333Config: () => Promise<Gm333ConfigDumpResult>;
+  applyGm333LiveRgb: (req: Gm333LiveRgbRequest) => Promise<Gm333LiveRgbResult>;
   onTrayAction: (callback: (action: 'rescan' | 'open-rgb' | 'open-diagnostics') => void) => () => void;
 }
 
